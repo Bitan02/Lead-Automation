@@ -16,6 +16,19 @@ declare module "fastify" {
   interface FastifyRequest {
     tenant?: TenantContext;
   }
+  interface FastifyInstance {
+    routeAccess: RouteAccess[];
+  }
+}
+
+/** Marks a guard function with the permission it enforces. */
+export const TENANT_GUARD = Symbol("tenantGuard");
+
+/** Which permission each route requires; `null` means public (no session needed). */
+export interface RouteAccess {
+  method: string;
+  url: string;
+  permission: Permission | null;
 }
 
 /**
@@ -24,7 +37,8 @@ declare module "fastify" {
  */
 export function createTenantGuard(deps: { auth: Auth; db: Database }) {
   return function requireTenant(permission?: Permission) {
-    return async (req: FastifyRequest) => {
+    const guard = async (req: FastifyRequest) => {
+      // Runs as preValidation: anonymous callers get 401 before any input validation.
       const session = await deps.auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
       if (!session) throw unauthorized();
       const orgId = session.session.activeOrganizationId;
@@ -44,6 +58,8 @@ export function createTenantGuard(deps: { auth: Auth; db: Database }) {
       req.tenant = { orgId, userId: session.user.id, role: member.role };
       extendContext({ orgId });
     };
+    // Tagged so the server can list which permission each route needs (authorization tests).
+    return Object.assign(guard, { [TENANT_GUARD]: permission ?? {} });
   };
 }
 

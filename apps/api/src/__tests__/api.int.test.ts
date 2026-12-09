@@ -1,4 +1,5 @@
 import { RedisContainer, type StartedRedisContainer } from "@testcontainers/redis";
+import { roleHas } from "@repo/auth/permissions";
 import { createAuth, type AuthEmail } from "@repo/auth/server";
 import { createDatabase, eq, schema, type Database } from "@repo/db";
 import { startTestDatabase, withMigrator, type TestDatabase } from "@repo/db/testing";
@@ -1367,5 +1368,79 @@ describe("privacy: lead export and erase", () => {
     expect(JSON.stringify(erased)).not.toContain("Erin");
     expect(JSON.stringify(erased)).not.toContain("+14155550123");
     expect((await A.client.req("GET", `/v1/leads/${leadId}`)).status).toBe(404);
+  });
+});
+
+describe("authorization matrix (every route, every role)", () => {
+  // No /v1 route is public: webhooks live under /webhooks and verify signatures instead.
+  const PUBLIC_V1 = new Set<string>([]);
+  const route = (r: { method: string; url: string }) => `${r.method} ${r.url}`;
+  const fill = (url: string) =>
+    url.replace(":queue", QUEUES.dispatch).replace(/:[a-zA-Z]+/g, "01890000-0000-7000-8000-000000000000");
+
+  it("lists every /v1 route with its permission, and only known ones are public", () => {
+    const v1 = app.routeAccess.filter((r) => r.url.startsWith("/v1/"));
+    expect(v1.length).toBeGreaterThan(30);
+    const publicRoutes = v1.filter((r) => r.permission === null).map(route);
+    expect(publicRoutes.sort()).toEqual([...PUBLIC_V1].sort());
+  });
+
+  it("anonymous callers get 401 on every guarded route, before input validation", async () => {
+    const anon = new Client(app);
+    const failures: string[] = [];
+    for (const r of app.routeAccess.filter((x) => x.permission !== null)) {
+      const res = await anon.req(
+        r.method as "GET",
+        fill(r.url),
+        r.method === "GET" ? undefined : { junk: true },
+      );
+      if (res.status !== 401) failures.push(`${route(r)} -> ${res.status}`);
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it("a signed-in user without an organization gets 403", async () => {
+    const loner = new Client(app);
+    await loner.req("POST", "/api/auth/sign-up/email", {
+      name: "Lou Loner",
+      email: "loner@example.test",
+      password: "correct-horse-battery",
+    });
+    const failures: string[] = [];
+    for (const r of app.routeAccess.filter((x) => x.permission !== null && x.url !== "/v1/events")) {
+      const res = await loner.req(r.method as "GET", fill(r.url), r.method === "GET" ? undefined : {});
+      if (res.status !== 403) failures.push(`${route(r)} -> ${res.status}`);
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it("agent_viewer is refused exactly the routes its role lacks", async () => {
+    const A = await signUpWithOrg("Matrix Co", "matrix-co");
+    const viewer = new Client(app);
+    const signup = await viewer.req("POST", "/api/auth/sign-up/email", {
+      name: "Mo Viewer",
+      email: "matrix-viewer@example.test",
+      password: "correct-horse-battery",
+    });
+    await withMigrator(tdb.migratorUrl, (m) =>
+      m
+        .insert(schema.memberships)
+        .values({ organizationId: A.orgId, userId: signup.json().user.id, role: "agent_viewer" }),
+    );
+    await viewer.req("POST", "/api/auth/organization/set-active", { organizationId: A.orgId });
+
+    const failures: string[] = [];
+    let refused = 0;
+    for (const r of app.routeAccess.filter((x) => x.permission !== null && x.url !== "/v1/events")) {
+      // An empty permission means "any member" (e.g. /v1/me).
+      const allowed = Object.keys(r.permission!).length === 0 || roleHas("agent_viewer", r.permission!);
+      const res = await viewer.req(r.method as "GET", fill(r.url), r.method === "GET" ? undefined : {});
+      if (!allowed && res.status !== 403) failures.push(`${route(r)} should be 403, got ${res.status}`);
+      if (allowed && (res.status === 401 || res.status === 403))
+        failures.push(`${route(r)} should be allowed, got ${res.status}`);
+      if (!allowed) refused++;
+    }
+    expect(failures).toEqual([]);
+    expect(refused).toBeGreaterThan(15);
   });
 });

@@ -18,7 +18,7 @@ import {
 import type { Redis } from "ioredis";
 import { registerCsrf } from "./plugins/csrf";
 import { registerErrorHandler } from "./plugins/errors";
-import { createTenantGuard } from "./plugins/tenant";
+import { createTenantGuard, TENANT_GUARD, type RouteAccess } from "./plugins/tenant";
 import { adminRoutes } from "./routes/admin";
 import { analyticsRoutes } from "./routes/analytics";
 import { eventRoutes, InboxHub } from "./routes/events";
@@ -39,6 +39,8 @@ export interface ServerDeps {
   webOrigin: string;
   authRateLimitPerMin: number;
   apiRateLimitPerMin: number;
+  /** Serve the OpenAPI UI at /docs (off in production unless asked for). Default true. */
+  apiDocs?: boolean;
   /** Trust X-Forwarded-* from the reverse proxy in front of us. */
   trustProxy?: boolean;
   producer: WebhookDeps["producer"];
@@ -96,7 +98,7 @@ export async function buildServer(deps: ServerDeps) {
     },
     transform: jsonSchemaTransform,
   });
-  await app.register(swaggerUi, { routePrefix: "/docs" });
+  if (deps.apiDocs ?? true) await app.register(swaggerUi, { routePrefix: "/docs" });
 
   // Better Auth (sign-up/in, sessions, organizations, invitations, magic links).
   app.route({
@@ -123,6 +125,23 @@ export async function buildServer(deps: ServerDeps) {
       return reply.send(res.body ? await res.text() : null);
     },
   });
+
+  // Route table with the permission each route needs, for the authorization matrix test.
+  const routeAccess: RouteAccess[] = [];
+  app.addHook("onRoute", (r) => {
+    const hooks = [r.preValidation, r.preHandler].flat().filter(Boolean) as unknown as Array<
+      Record<symbol, unknown>
+    >;
+    const guard = hooks.find((h) => TENANT_GUARD in h);
+    for (const method of [r.method].flat())
+      if (method !== "HEAD")
+        routeAccess.push({
+          method,
+          url: r.url,
+          permission: guard ? (guard[TENANT_GUARD] as RouteAccess["permission"]) : null,
+        });
+  });
+  app.decorate("routeAccess", routeAccess);
 
   const requireTenant = createTenantGuard({ auth: deps.auth, db: deps.db });
   await app.register(healthRoutes({ db: deps.db, redis: deps.redis }));

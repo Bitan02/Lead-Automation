@@ -169,7 +169,7 @@ export const integrationRoutes =
     app.post(
       "/v1/integrations/calcom",
       {
-        preHandler: deps.requireTenant({ settings: ["write"] }),
+        preValidation: deps.requireTenant({ settings: ["write"] }),
         schema: {
           tags: ["integrations"],
           summary: "Connect Cal.com with an API key; the agent books into one event type",
@@ -231,7 +231,7 @@ export const integrationRoutes =
     app.post(
       "/v1/integrations/hubspot",
       {
-        preHandler: deps.requireTenant({ settings: ["write"] }),
+        preValidation: deps.requireTenant({ settings: ["write"] }),
         schema: {
           tags: ["integrations"],
           summary: "Connect HubSpot with a service key; leads sync as contacts, deals, meetings and notes",
@@ -352,7 +352,7 @@ export const integrationRoutes =
     app.get(
       "/v1/integrations",
       {
-        preHandler: deps.requireTenant({ settings: ["read"] }),
+        preValidation: deps.requireTenant({ settings: ["read"] }),
         schema: {
           tags: ["integrations"],
           summary: "Connected providers (no secrets)",
@@ -370,7 +370,7 @@ export const integrationRoutes =
     app.get(
       `${GOOGLE_PATH}/connect`,
       {
-        preHandler: deps.requireTenant({ settings: ["write"] }),
+        preValidation: deps.requireTenant({ settings: ["write"] }),
         schema: {
           tags: ["integrations"],
           summary: "Start connecting Google Calendar (browser redirect to Google)",
@@ -402,7 +402,7 @@ export const integrationRoutes =
     app.get(
       `${GOOGLE_PATH}/callback`,
       {
-        preHandler: deps.requireTenant({ settings: ["write"] }),
+        preValidation: deps.requireTenant({ settings: ["write"] }),
         schema: {
           tags: ["integrations"],
           summary: "OAuth callback from Google",
@@ -463,7 +463,7 @@ export const integrationRoutes =
     app.delete(
       "/v1/integrations/:id",
       {
-        preHandler: deps.requireTenant({ settings: ["write"] }),
+        preValidation: deps.requireTenant({ settings: ["write"] }),
         schema: {
           tags: ["integrations"],
           summary: "Disconnect a provider and delete its credentials",

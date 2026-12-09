@@ -76,6 +76,8 @@ export const webhookEnv = z.object({
   PUBLIC_API_URL: z.url().default("http://localhost:4000"),
   /** Accept unsigned inbound messages at /webhooks/mock/* (simulator, e2e). Off in production unless set. */
   MOCK_WEBHOOKS_ENABLED: bool.optional(),
+  /** Serve the OpenAPI UI at /docs. Off in production unless set. */
+  API_DOCS_ENABLED: bool.optional(),
 });
 
 export const otelEnv = z.object({

@@ -20,7 +20,7 @@ export const meRoutes =
     app.get(
       "/v1/me",
       {
-        preHandler: deps.requireTenant(),
+        preValidation: deps.requireTenant(),
         schema: {
           tags: ["account"],
           summary: "Current user, active organization and role",
@@ -53,7 +53,7 @@ export const meRoutes =
     app.patch(
       "/v1/organization",
       {
-        preHandler: deps.requireTenant({ settings: ["write"] }),
+        preValidation: deps.requireTenant({ settings: ["write"] }),
         schema: {
           tags: ["account"],
           summary: "Update organization settings",

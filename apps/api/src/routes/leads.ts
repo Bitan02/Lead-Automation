@@ -72,7 +72,7 @@ export const leadRoutes =
     app.get(
       "/v1/leads",
       {
-        preHandler: deps.requireTenant({ lead: ["read"] }),
+        preValidation: deps.requireTenant({ lead: ["read"] }),
         schema: {
           tags: ["leads"],
           summary: "List leads, newest first (cursor pagination)",
@@ -114,7 +114,7 @@ export const leadRoutes =
     app.get(
       "/v1/leads/:id",
       {
-        preHandler: deps.requireTenant({ lead: ["read"] }),
+        preValidation: deps.requireTenant({ lead: ["read"] }),
         schema: {
           tags: ["leads"],
           summary: "One lead with its answers, conversations and appointments",
@@ -161,7 +161,7 @@ export const leadRoutes =
     app.get(
       "/v1/leads/:id/export",
       {
-        preHandler: deps.requireTenant({ lead: ["export"] }),
+        preValidation: deps.requireTenant({ lead: ["export"] }),
         schema: {
           tags: ["leads"],
           summary: "Everything stored about one lead, as a JSON download (data subject access request)",
@@ -276,7 +276,7 @@ export const leadRoutes =
     app.delete(
       "/v1/leads/:id",
       {
-        preHandler: deps.requireTenant({ lead: ["erase"] }),
+        preValidation: deps.requireTenant({ lead: ["erase"] }),
         schema: {
           tags: ["leads"],
           summary:

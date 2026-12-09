@@ -269,7 +269,7 @@ export const settingsRoutes =
     app.get(
       "/v1/settings",
       {
-        preHandler: read,
+        preValidation: read,
         schema: { tags: ["settings"], summary: "All tenant settings", response: { 200: Settings } },
       },
       async (req) => deps.db.withTenant(req.tenant!.orgId, (tx) => loadSettings(tx, req.tenant!.orgId)),
@@ -278,7 +278,7 @@ export const settingsRoutes =
     app.put(
       "/v1/settings/agent",
       {
-        preHandler: write,
+        preValidation: write,
         schema: {
           tags: ["settings"],
           summary: "Business profile and AI behaviour",
@@ -305,7 +305,7 @@ export const settingsRoutes =
     app.put(
       "/v1/settings/qualification",
       {
-        preHandler: write,
+        preValidation: write,
         schema: {
           tags: ["settings"],
           summary: "Questions the AI asks to qualify a lead (in order)",
@@ -338,7 +338,7 @@ export const settingsRoutes =
     app.put(
       "/v1/settings/booking-rule",
       {
-        preHandler: write,
+        preValidation: write,
         schema: {
           tags: ["settings"],
           summary: "Meeting type, length and bookable hours",
@@ -374,7 +374,7 @@ export const settingsRoutes =
     app.put(
       "/v1/settings/follow-ups",
       {
-        preHandler: write,
+        preValidation: write,
         schema: {
           tags: ["settings"],
           summary: "Follow-up nudges when a lead stops replying (replaces the steps)",
@@ -395,7 +395,7 @@ export const settingsRoutes =
     app.post(
       "/v1/settings/knowledge",
       {
-        preHandler: write,
+        preValidation: write,
         schema: {
           tags: ["settings"],
           summary: "Add a knowledge document (facts the AI may quote)",
@@ -429,7 +429,7 @@ export const settingsRoutes =
     app.put(
       "/v1/settings/knowledge/:id",
       {
-        preHandler: write,
+        preValidation: write,
         schema: {
           tags: ["settings"],
           summary: "Replace a knowledge document",
@@ -462,7 +462,7 @@ export const settingsRoutes =
     app.delete(
       "/v1/settings/knowledge/:id",
       {
-        preHandler: write,
+        preValidation: write,
         schema: {
           tags: ["settings"],
           summary: "Delete a knowledge document",
@@ -487,7 +487,7 @@ export const settingsRoutes =
     app.post(
       "/v1/onboarding/complete",
       {
-        preHandler: write,
+        preValidation: write,
         schema: {
           tags: ["settings"],
           summary:

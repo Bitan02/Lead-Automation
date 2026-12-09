@@ -33,7 +33,7 @@ export const sandboxRoutes =
     app.get(
       "/v1/sandbox",
       {
-        preHandler: guard,
+        preValidation: guard,
         schema: {
           tags: ["sandbox"],
           summary: "Your test conversation, if you started one (read it with GET /v1/conversations/:id)",
@@ -50,7 +50,7 @@ export const sandboxRoutes =
     app.post(
       "/v1/sandbox/messages",
       {
-        preHandler: guard,
+        preValidation: guard,
         schema: {
           tags: ["sandbox"],
           summary: "Write to the AI as a test lead; the reply arrives on the conversation (live events)",
@@ -106,7 +106,7 @@ export const sandboxRoutes =
     app.delete(
       "/v1/sandbox",
       {
-        preHandler: guard,
+        preValidation: guard,
         schema: { tags: ["sandbox"], summary: "Start the test chat over", response: { 204: z.null() } },
       },
       async (req, reply) => {

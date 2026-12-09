@@ -43,6 +43,7 @@ export async function startApi(env = loadApiEnv()) {
     authRateLimitPerMin: env.AUTH_RATE_LIMIT_PER_MIN,
     apiRateLimitPerMin: env.API_RATE_LIMIT_PER_MIN,
     trustProxy: env.NODE_ENV === "production",
+    apiDocs: env.API_DOCS_ENABLED ?? env.NODE_ENV !== "production",
     producer,
     keyRing: parseKeyRing(env.ENCRYPTION_KEYS, env.ENCRYPTION_ACTIVE_KEY_VERSION),
     webhooks: {

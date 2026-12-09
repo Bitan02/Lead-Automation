@@ -47,7 +47,7 @@ export const analyticsRoutes =
     app.get(
       "/v1/analytics",
       {
-        preHandler: deps.requireTenant({ lead: ["read"] }),
+        preValidation: deps.requireTenant({ lead: ["read"] }),
         schema: {
           tags: ["analytics"],
           summary: "Speed to lead, funnel, handoffs and AI cost for the last N days",

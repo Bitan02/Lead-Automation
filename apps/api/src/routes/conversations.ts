@@ -184,7 +184,7 @@ export const conversationRoutes =
     app.get(
       "/v1/conversations",
       {
-        preHandler: deps.requireTenant({ conversation: ["read"] }),
+        preValidation: deps.requireTenant({ conversation: ["read"] }),
         schema: {
           tags: ["conversations"],
           summary: "List conversations, most recently active first (cursor pagination)",
@@ -226,7 +226,7 @@ export const conversationRoutes =
     app.get(
       "/v1/conversations/:id",
       {
-        preHandler: deps.requireTenant({ conversation: ["read"] }),
+        preValidation: deps.requireTenant({ conversation: ["read"] }),
         schema: {
           tags: ["conversations"],
           summary: "One conversation with its messages (oldest first)",
@@ -266,7 +266,7 @@ export const conversationRoutes =
     app.post(
       "/v1/conversations/:id/messages",
       {
-        preHandler: deps.requireTenant({ conversation: ["reply"] }),
+        preValidation: deps.requireTenant({ conversation: ["reply"] }),
         schema: {
           tags: ["conversations"],
           summary: "Send a staff reply. Also takes the conversation over from the AI.",
@@ -316,7 +316,7 @@ export const conversationRoutes =
     app.get(
       "/v1/conversations/:id/runs",
       {
-        preHandler: deps.requireTenant({ conversation: ["read"] }),
+        preValidation: deps.requireTenant({ conversation: ["read"] }),
         schema: {
           tags: ["conversations"],
           summary:
@@ -384,7 +384,7 @@ export const conversationRoutes =
     app.post(
       "/v1/conversations/:id/takeover",
       {
-        preHandler: deps.requireTenant({ conversation: ["takeover"] }),
+        preValidation: deps.requireTenant({ conversation: ["takeover"] }),
         schema: {
           tags: ["conversations"],
           summary: "Stop the AI; staff handles this conversation",
@@ -414,7 +414,7 @@ export const conversationRoutes =
     app.post(
       "/v1/conversations/:id/release",
       {
-        preHandler: deps.requireTenant({ conversation: ["takeover"] }),
+        preValidation: deps.requireTenant({ conversation: ["takeover"] }),
         schema: {
           tags: ["conversations"],
           summary: "Hand the conversation back to the AI",

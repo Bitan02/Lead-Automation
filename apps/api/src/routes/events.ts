@@ -69,7 +69,7 @@ export const eventRoutes =
     app.get(
       "/v1/events",
       {
-        preHandler: deps.requireTenant({ conversation: ["read"] }),
+        preValidation: deps.requireTenant({ conversation: ["read"] }),
         // One request per connection; rate limits would cut long-lived streams for no benefit.
         config: { rateLimit: false },
         schema: {

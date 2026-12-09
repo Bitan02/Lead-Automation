@@ -40,7 +40,7 @@ export const adminRoutes =
     app.get(
       "/v1/admin/dead-letters",
       {
-        preHandler: deps.requireTenant({ admin: ["read"] }),
+        preValidation: deps.requireTenant({ admin: ["read"] }),
         schema: {
           tags: ["admin"],
           summary: "Jobs that failed permanently (the dead-letter queue), newest first",
@@ -74,7 +74,7 @@ export const adminRoutes =
     app.post(
       "/v1/admin/dead-letters/:queue/:jobId/replay",
       {
-        preHandler: deps.requireTenant({ admin: ["replay"] }),
+        preValidation: deps.requireTenant({ admin: ["replay"] }),
         schema: {
           tags: ["admin"],
           summary: "Retry a dead-lettered job",
@@ -124,7 +124,7 @@ export const adminRoutes =
     app.get(
       "/v1/admin/webhook-events",
       {
-        preHandler: deps.requireTenant({ admin: ["read"] }),
+        preValidation: deps.requireTenant({ admin: ["read"] }),
         schema: {
           tags: ["admin"],
           summary: "Inbound webhook log for this organization, newest first",
@@ -166,7 +166,7 @@ export const adminRoutes =
     app.get(
       "/v1/admin/agent-runs",
       {
-        preHandler: deps.requireTenant({ admin: ["read"] }),
+        preValidation: deps.requireTenant({ admin: ["read"] }),
         schema: {
           tags: ["admin"],
           summary: "Recent AI turns across conversations, newest first (with trace ids)",
@@ -242,7 +242,7 @@ export const adminRoutes =
     app.post(
       "/v1/admin/webhook-events/:id/replay",
       {
-        preHandler: deps.requireTenant({ admin: ["replay"] }),
+        preValidation: deps.requireTenant({ admin: ["replay"] }),
         schema: {
           tags: ["admin"],
           summary: "Process a stored webhook event again (safe: ingest is idempotent)",
