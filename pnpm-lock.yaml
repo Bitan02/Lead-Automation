@@ -205,6 +205,9 @@ importers:
       '@opentelemetry/semantic-conventions':
         specifier: ^1.45.0
         version: 1.45.0
+      '@repo/agent':
+        specifier: workspace:*
+        version: link:../../packages/agent
       '@repo/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -282,6 +285,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@testcontainers/postgresql':
+        specifier: ^12.2.2
+        version: 12.2.2(bare-buffer@3.7.4)
       '@types/luxon':
         specifier: ^3.7.6
         version: 3.7.6

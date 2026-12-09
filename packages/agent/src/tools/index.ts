@@ -121,26 +121,21 @@ const getBusinessInfo: ToolDef<{ query: string }> = {
     "Search the business's knowledge base (services, fees, hours, location, policies). Use before stating any business fact.",
   input: z.object({ query: z.string().min(1).max(300) }),
   async run(ctx, { query }) {
-    const rows = await ctx.tx
-      .select({ title: s.kbDocuments.title, content: s.kbChunks.content })
-      .from(s.kbChunks)
-      .innerJoin(s.kbDocuments, eq(s.kbDocuments.id, s.kbChunks.documentId))
-      .where(sql`${s.kbChunks.tsv} @@ websearch_to_tsquery('english', ${query})`)
-      .orderBy(sql`ts_rank(${s.kbChunks.tsv}, websearch_to_tsquery('english', ${query})) desc`)
-      .limit(4);
-    let results = rows;
+    // Search chunk text plus its document title (a "Fees" document may never say "fee" in its body).
+    const doc = sql`(${s.kbChunks.tsv} || to_tsvector('english', ${s.kbDocuments.title}))`;
+    const search = (q: ReturnType<typeof sql>) =>
+      ctx.tx
+        .select({ title: s.kbDocuments.title, content: s.kbChunks.content })
+        .from(s.kbChunks)
+        .innerJoin(s.kbDocuments, eq(s.kbDocuments.id, s.kbChunks.documentId))
+        .where(sql`${doc} @@ ${q}`)
+        .orderBy(sql`ts_rank(${doc}, ${q}) desc`)
+        .limit(4);
+    let results = await search(sql`websearch_to_tsquery('english', ${query})`);
     if (results.length === 0) {
       // websearch is AND-ish; retry with OR over the words so "what are your fees?" still hits.
       const words = query.toLowerCase().match(/[a-z]{3,}/g) ?? [];
-      if (words.length) {
-        results = await ctx.tx
-          .select({ title: s.kbDocuments.title, content: s.kbChunks.content })
-          .from(s.kbChunks)
-          .innerJoin(s.kbDocuments, eq(s.kbDocuments.id, s.kbChunks.documentId))
-          .where(sql`${s.kbChunks.tsv} @@ to_tsquery('english', ${words.join(" | ")})`)
-          .orderBy(sql`ts_rank(${s.kbChunks.tsv}, to_tsquery('english', ${words.join(" | ")})) desc`)
-          .limit(4);
-      }
+      if (words.length) results = await search(sql`to_tsquery('english', ${words.join(" | ")})`);
     }
     for (const r of results) ctx.facts.push(r.content);
     if (results.length === 0)

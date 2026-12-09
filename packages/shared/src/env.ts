@@ -51,6 +51,9 @@ export const providerEnv = z.object({
   LLM_PROVIDER: z.enum(["mock", "openrouter", "gemini", "mistral"]).default("mock"),
   LLM_MODEL: z.string().optional(),
   LLM_API_KEY: z.string().optional(),
+  /** USD per million tokens, for cost tracking when the provider doesn't report cost (OpenRouter does). */
+  LLM_PRICE_INPUT_PER_MTOK: z.coerce.number().min(0).optional(),
+  LLM_PRICE_OUTPUT_PER_MTOK: z.coerce.number().min(0).optional(),
   TWILIO_ACCOUNT_SID: z.string().optional(),
   TWILIO_AUTH_TOKEN: z.string().optional(),
   RESEND_API_KEY: z.string().optional(),

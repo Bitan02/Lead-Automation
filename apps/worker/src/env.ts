@@ -11,6 +11,8 @@ export const workerEnvSchema = baseEnv
     /** Port for /healthz and /metrics (Prometheus). */
     WORKER_METRICS_PORT: z.coerce.number().int().default(4100),
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).default(10),
+    /** Agent runs hold a DB transaction across LLM calls: keep this below the pool size. */
+    AGENT_CONCURRENCY: z.coerce.number().int().min(1).default(4),
   });
 
 export type WorkerEnv = z.infer<typeof workerEnvSchema>;

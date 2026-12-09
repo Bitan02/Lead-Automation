@@ -1,5 +1,5 @@
 import { createDatabase } from "@repo/db";
-import { Producer, type DispatchJob, type IngestJob } from "@repo/queue";
+import { Producer, type AgentJob, type DispatchJob, type IngestJob } from "@repo/queue";
 import { FatalError } from "@repo/shared";
 import { createLogger, type Logger } from "@repo/shared/logger";
 import { Queue, Worker } from "bullmq";
@@ -8,6 +8,7 @@ import { loadWorkerEnv, type WorkerEnv } from "./env";
 import { startMetricsServer } from "./metrics";
 import { createMessaging } from "./adapters";
 import { wrapProcessor, type Handler } from "./processor";
+import { createAgentAdapters, processAgent } from "./processors/agent";
 import { processDispatch } from "./processors/dispatch";
 import { processIngest } from "./processors/ingest";
 import { startRelay } from "./processors/relay";
@@ -51,6 +52,7 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
   const producer = new Producer(connection);
   const messaging = createMessaging(env, db);
   const opts = { connection, logger, concurrency: env.WORKER_CONCURRENCY };
+  const agent = createAgentAdapters(env);
   const workers = [
     createWorker<IngestJob>(
       QUEUES.ingest,
@@ -80,6 +82,23 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
         );
       },
       opts,
+    ),
+    createWorker<AgentJob>(
+      QUEUES.agent,
+      (data, job) => {
+        if (!job.data.orgId) throw new FatalError("agent job without orgId");
+        return processAgent(
+          { db, logger, producer, llm: agent.llm, calendar: agent.calendar },
+          {
+            orgId: job.data.orgId,
+            conversationId: data.conversationId,
+            trigger: data.trigger,
+            isLast: isLastAttempt(job),
+            traceId: job.data.trace?.traceparent?.split("-")[1],
+          },
+        );
+      },
+      { ...opts, concurrency: env.AGENT_CONCURRENCY },
     ),
     createWorker<{ at: string }>(
       QUEUES.heartbeat,
