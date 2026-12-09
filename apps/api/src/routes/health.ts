@@ -8,7 +8,13 @@ export const healthRoutes =
   async (app) => {
     app.get(
       "/healthz",
-      { schema: { tags: ["health"], summary: "Liveness", response: { 200: z.object({ status: z.literal("ok") }) } } },
+      {
+        schema: {
+          tags: ["health"],
+          summary: "Liveness",
+          response: { 200: z.object({ status: z.literal("ok") }) },
+        },
+      },
       async () => ({ status: "ok" as const }),
     );
 
@@ -19,8 +25,14 @@ export const healthRoutes =
           tags: ["health"],
           summary: "Readiness: database and Redis reachable",
           response: {
-            200: z.object({ status: z.enum(["ready", "not_ready"]), checks: z.record(z.string(), z.enum(["ok", "fail"])) }),
-            503: z.object({ status: z.enum(["ready", "not_ready"]), checks: z.record(z.string(), z.enum(["ok", "fail"])) }),
+            200: z.object({
+              status: z.enum(["ready", "not_ready"]),
+              checks: z.record(z.string(), z.enum(["ok", "fail"])),
+            }),
+            503: z.object({
+              status: z.enum(["ready", "not_ready"]),
+              checks: z.record(z.string(), z.enum(["ok", "fail"])),
+            }),
           },
         },
       },
@@ -33,7 +45,10 @@ export const healthRoutes =
             return "fail" as const;
           }
         };
-        const checks = { database: await check(() => deps.db.ping()), redis: await check(() => deps.redis.ping()) };
+        const checks = {
+          database: await check(() => deps.db.ping()),
+          redis: await check(() => deps.redis.ping()),
+        };
         const ready = Object.values(checks).every((c) => c === "ok");
         return reply.status(ready ? 200 : 503).send({ status: ready ? "ready" : "not_ready", checks });
       },
@@ -41,5 +56,8 @@ export const healthRoutes =
   };
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-  return Promise.race([p, new Promise<T>((_, reject) => setTimeout(() => reject(new Error("timeout")), ms).unref())]);
+  return Promise.race([
+    p,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error("timeout")), ms).unref()),
+  ]);
 }

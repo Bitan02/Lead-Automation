@@ -29,7 +29,9 @@ export default function DashboardPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">{me ? `Welcome, ${me.user.name.split(" ")[0]}` : "Loading…"}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">
+          {me ? `Welcome, ${me.user.name.split(" ")[0]}` : "Loading…"}
+        </h1>
         <p className="text-sm text-muted-foreground">The inbox, leads and analytics arrive in Phase 6.</p>
       </div>
       <FormError message={error} />
@@ -38,8 +40,8 @@ export default function DashboardPage() {
           <CardHeader>
             <CardTitle>{me.organization.name}</CardTitle>
             <CardDescription>
-              Your role: <span className="font-medium text-foreground">{me.role.replace("_", " ")}</span> · Time zone:{" "}
-              {me.organization.timezone}
+              Your role: <span className="font-medium text-foreground">{me.role.replace("_", " ")}</span> ·
+              Time zone: {me.organization.timezone}
             </CardDescription>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground">

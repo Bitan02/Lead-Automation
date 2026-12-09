@@ -34,7 +34,10 @@ export const meRoutes =
       async (req) => {
         const t = req.tenant!;
         return deps.db.withTenant(t.orgId, async (tx) => {
-          const [org] = await tx.select().from(schema.organizations).where(eq(schema.organizations.id, t.orgId));
+          const [org] = await tx
+            .select()
+            .from(schema.organizations)
+            .where(eq(schema.organizations.id, t.orgId));
           const [user] = await tx
             .select({ id: schema.users.id, name: schema.users.name, email: schema.users.email })
             .from(schema.users)
@@ -68,7 +71,10 @@ export const meRoutes =
       async (req) => {
         const t = req.tenant!;
         return deps.db.withTenant(t.orgId, async (tx) => {
-          const [before] = await tx.select().from(schema.organizations).where(eq(schema.organizations.id, t.orgId));
+          const [before] = await tx
+            .select()
+            .from(schema.organizations)
+            .where(eq(schema.organizations.id, t.orgId));
           const [after] = await tx
             .update(schema.organizations)
             .set(req.body)
@@ -81,7 +87,12 @@ export const meRoutes =
             action: "organization.updated",
             targetType: "organization",
             targetId: t.orgId,
-            diff: Object.fromEntries(Object.keys(req.body).map((k) => [k, { from: before[k as keyof typeof before], to: after[k as keyof typeof after] }])),
+            diff: Object.fromEntries(
+              Object.keys(req.body).map((k) => [
+                k,
+                { from: before[k as keyof typeof before], to: after[k as keyof typeof after] },
+              ]),
+            ),
             ip: req.ip,
           });
           return after;

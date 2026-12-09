@@ -30,7 +30,11 @@ export function createWorker<T>(
  * (ADR-0016). Phase 1 registers only the heartbeat processor; Phase 2 adds the pipeline.
  */
 export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
-  const logger = createLogger({ name: "worker", level: env.LOG_LEVEL, pretty: env.NODE_ENV === "development" });
+  const logger = createLogger({
+    name: "worker",
+    level: env.LOG_LEVEL,
+    pretty: env.NODE_ENV === "development",
+  });
   const db = createDatabase({ url: env.DATABASE_URL, systemUrl: env.DATABASE_SYSTEM_URL });
   const connection = createRedis(env.REDIS_URL);
 

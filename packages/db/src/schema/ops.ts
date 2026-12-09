@@ -1,5 +1,16 @@
 import { sql } from "drizzle-orm";
-import { bigint, index, inet, integer, jsonb, pgPolicy, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  index,
+  inet,
+  integer,
+  jsonb,
+  pgPolicy,
+  pgTable,
+  text,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { createdAt, pk, tenantPolicies, tstz, updatedAt } from "./_helpers";
 import { organizations } from "./auth";
 
@@ -17,7 +28,9 @@ export const outbox = pgTable(
     kind: text("kind", { enum: ["send_message", "crm_upsert", "calendar_write", "notify_staff"] }).notNull(),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
     idempotencyKey: text("idempotency_key").notNull(),
-    status: text("status", { enum: ["pending", "dispatched", "done", "dead"] }).notNull().default("pending"),
+    status: text("status", { enum: ["pending", "dispatched", "done", "dead"] })
+      .notNull()
+      .default("pending"),
     attempts: integer("attempts").notNull().default(0),
     lastError: text("last_error"),
     availableAt: tstz("available_at").notNull().defaultNow(),
@@ -26,7 +39,9 @@ export const outbox = pgTable(
   },
   (t) => [
     uniqueIndex("outbox_idempotency_uq").on(t.idempotencyKey),
-    index("outbox_pending_idx").on(t.availableAt).where(sql`${t.status} = 'pending'`),
+    index("outbox_pending_idx")
+      .on(t.availableAt)
+      .where(sql`${t.status} = 'pending'`),
     ...tenantPolicies(t.organizationId, "outbox"),
   ],
 );
@@ -43,7 +58,9 @@ export const webhookEvents = pgTable(
     eventType: text("event_type"),
     headers: jsonb("headers").$type<Record<string, string>>().notNull().default({}),
     payload: jsonb("payload").notNull(),
-    status: text("status", { enum: ["received", "processed", "failed", "ignored"] }).notNull().default("received"),
+    status: text("status", { enum: ["received", "processed", "failed", "ignored"] })
+      .notNull()
+      .default("received"),
     error: text("error"),
     receivedAt: createdAt(),
     processedAt: tstz("processed_at"),
@@ -71,13 +88,22 @@ export const auditLog = pgTable(
   },
   (t) => [
     index("audit_log_org_at_idx").on(t.organizationId, t.at),
-    pgPolicy("audit_log_tenant_read", { for: "select", to: "app_user", using: sql`${t.organizationId} = current_org_id()` }),
+    pgPolicy("audit_log_tenant_read", {
+      for: "select",
+      to: "app_user",
+      using: sql`${t.organizationId} = current_org_id()`,
+    }),
     pgPolicy("audit_log_tenant_insert", {
       for: "insert",
       to: "app_user",
       withCheck: sql`${t.organizationId} = current_org_id()`,
     }),
-    pgPolicy("audit_log_system_access", { for: "all", to: "app_system", using: sql`true`, withCheck: sql`true` }),
+    pgPolicy("audit_log_system_access", {
+      for: "all",
+      to: "app_system",
+      using: sql`true`,
+      withCheck: sql`true`,
+    }),
   ],
 );
 

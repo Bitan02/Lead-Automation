@@ -3,7 +3,14 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["**/dist/**", "**/.next/**", "**/node_modules/**", "**/drizzle/**", "**/*.config.*", "**/next-env.d.ts"],
+    ignores: [
+      "**/dist/**",
+      "**/.next/**",
+      "**/node_modules/**",
+      "**/drizzle/**",
+      "**/*.config.*",
+      "**/next-env.d.ts",
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -21,7 +28,10 @@ export default tseslint.config(
         "error",
         {
           paths: [
-            { name: "postgres", message: "Use withTenant()/withSystem() from @repo/db instead of a raw client." },
+            {
+              name: "postgres",
+              message: "Use withTenant()/withSystem() from @repo/db instead of a raw client.",
+            },
             { name: "drizzle-orm/postgres-js", message: "Use withTenant()/withSystem() from @repo/db." },
           ],
           patterns: [{ group: ["@repo/db/src/*"], message: "Import from @repo/db, not its internals." }],

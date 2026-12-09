@@ -36,7 +36,10 @@ export interface Database {
 
 export function createDatabase(opts: DatabaseOptions): Database {
   const appSql = postgres(opts.url, { max: opts.max ?? 10, prepare: false });
-  const systemSql = postgres(opts.systemUrl, { max: Math.max(2, Math.floor((opts.max ?? 10) / 2)), prepare: false });
+  const systemSql = postgres(opts.systemUrl, {
+    max: Math.max(2, Math.floor((opts.max ?? 10) / 2)),
+    prepare: false,
+  });
   const appDb = drizzle(appSql, { schema });
   const systemDb = drizzle(systemSql, { schema });
 
@@ -78,7 +81,12 @@ export const PG = {
 export function getPgError(err: unknown): PgErrorInfo | undefined {
   let cur: unknown = err;
   for (let i = 0; i < 5 && cur; i++) {
-    if (typeof cur === "object" && cur !== null && "code" in cur && typeof (cur as { code: unknown }).code === "string") {
+    if (
+      typeof cur === "object" &&
+      cur !== null &&
+      "code" in cur &&
+      typeof (cur as { code: unknown }).code === "string"
+    ) {
       const e = cur as { code: string; message?: string; constraint_name?: string };
       if (/^[0-9A-Z]{5}$/.test(e.code)) {
         return { code: e.code, message: e.message ?? "", constraint: e.constraint_name };

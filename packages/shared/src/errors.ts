@@ -26,7 +26,12 @@ export class NotFoundError extends Error {
 }
 
 /** Full-jitter exponential backoff (AWS architecture blog): random(0, min(cap, base * 2^attempt)). */
-export function backoffWithJitter(attempt: number, baseMs = 2_000, capMs = 600_000, rand = Math.random): number {
+export function backoffWithJitter(
+  attempt: number,
+  baseMs = 2_000,
+  capMs = 600_000,
+  rand = Math.random,
+): number {
   const ceiling = Math.min(capMs, baseMs * 2 ** Math.max(0, attempt - 1));
   return Math.floor(rand() * ceiling);
 }

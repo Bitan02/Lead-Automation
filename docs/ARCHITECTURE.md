@@ -1,6 +1,6 @@
 # Architecture — Phase 0 Plan
 
-> Status: **APPROVED** 2026-12-09 with the recommended defaults, plus two changes: free hosting, and
+> Decision records: [docs/adr](adr/README.md). Status: **APPROVED** 2026-12-09 with the recommended defaults, plus two changes: free hosting, and
 > Gemini / Mistral / OpenRouter as the LLM provider. Sections 6.1, 8 (D8, D16) and 9 are updated.
 > Product name: `[PRODUCT_NAME]` (placeholder until you pick one; see the Questions section)
 >
@@ -81,10 +81,10 @@ flowchart LR
 
 **Processes (3 deployables + Postgres + Redis):**
 
-| Process | Responsibility | Scales by |
-|---|---|---|
-| `apps/web` | Next.js dashboard. Holds no business logic; calls `apps/api`. | Stateless |
-| `apps/api` | REST + OpenAPI, Better Auth, webhook intake, SSE for live inbox. | Stateless |
+| Process       | Responsibility                                                                                                                   | Scales by                           |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `apps/web`    | Next.js dashboard. Holds no business logic; calls `apps/api`.                                                                    | Stateless                           |
+| `apps/api`    | REST + OpenAPI, Better Auth, webhook intake, SSE for live inbox.                                                                 | Stateless                           |
 | `apps/worker` | All asynchronous work. One process type with queue concurrency set per queue (it can be split into several process types later). | Horizontal; BullMQ distributes jobs |
 
 **Main principle:** the API never calls a provider or the LLM while handling a webhook. It verifies
@@ -392,8 +392,8 @@ erDiagram
 **Changes from your starting model and why:**
 
 - **`channel_addresses`** is new. Inbound SMS and email arrive with no tenant context, only a
-  "to" address. This table maps that address to a tenant, and the lookup runs through one narrow
-  `SECURITY DEFINER` function, so webhook routing never needs a connection that bypasses RLS.
+  "to" address. This table maps that address to a tenant. The lookup runs on the `app_system`
+  role (ADR-0005).
 - **`tool_calls`** is split out of `agent_runs` so traces can be queried and paged in the admin UI.
 - **`outbox`** is now a real table. Your list mentioned the pattern but had no table for it.
 - **`kb_documents` and `kb_chunks`** back `get_business_info`.
@@ -407,7 +407,7 @@ erDiagram
 
 ## 4. Conversation state machine
 
-The machine is deterministic and lives in code. The LLM can only *suggest* `next_state`. A
+The machine is deterministic and lives in code. The LLM can only _suggest_ `next_state`. A
 transition is applied only if it is in the table below **and** its guard passes.
 
 ```mermaid
@@ -437,15 +437,15 @@ stateDiagram-v2
 
 **Tools allowed per state (enforced by filtering the `tools` array sent to the model, and checked again when a tool executes):**
 
-| State | Allowed tools |
-|---|---|
-| NEW / ENGAGED / QUALIFYING | `update_lead_fields`, `get_business_info`, `mark_qualified`, `mark_disqualified`, `request_human_handoff` |
-| QUALIFIED / BOOKING | the above (minus mark_*) + `get_available_slots`, `book_appointment` |
-| BOOKED | `get_business_info`, `get_available_slots`, `reschedule_appointment`, `cancel_appointment`, `request_human_handoff` |
-| NURTURE | as QUALIFYING |
-| DISQUALIFIED | `get_business_info`, `request_human_handoff` (polite close only) |
-| HANDOFF | **agent does not run** (`control = human`) |
-| OPTED_OUT | **agent does not run**; no outbound except the opt-out confirmation |
+| State                      | Allowed tools                                                                                                       |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| NEW / ENGAGED / QUALIFYING | `update_lead_fields`, `get_business_info`, `mark_qualified`, `mark_disqualified`, `request_human_handoff`           |
+| QUALIFIED / BOOKING        | the above (minus mark_*) + `get_available_slots`, `book_appointment`                                                |
+| BOOKED                     | `get_business_info`, `get_available_slots`, `reschedule_appointment`, `cancel_appointment`, `request_human_handoff` |
+| NURTURE                    | as QUALIFYING                                                                                                       |
+| DISQUALIFIED               | `get_business_info`, `request_human_handoff` (polite close only)                                                    |
+| HANDOFF                    | **agent does not run** (`control = human`)                                                                          |
+| OPTED_OUT                  | **agent does not run**; no outbound except the opt-out confirmation                                                 |
 
 `control` (`ai`/`human`) is kept separate from `state`. A human taking over does not lose the
 sales stage. `HANDOFF` as a state means "the AI escalated". If a human takes over manually, only
@@ -491,7 +491,7 @@ sequenceDiagram
 
 Latency budget: about 1 s queue + ingest, 3–8 s LLM, about 1 s dispatch. The 60 s target leaves
 room for one retry. If the lead arrives during quiet hours, the reply goes into
-`scheduled_jobs(quiet_hours_release)`. Whether a *reply to the lead's own message* is exempt from
+`scheduled_jobs(quiet_hours_release)`. Whether a _reply to the lead's own message_ is exempt from
 quiet hours is an open question (Q5).
 
 ### 5.2 Inbound reply with per-conversation serialization and burst coalescing
@@ -613,8 +613,8 @@ for proactive sends; prompt-injection heuristics, which **flag** the message (`i
 and add an instruction but do not block a legitimate lead.
 
 **LLM call:** a provider-agnostic `LlmProvider` interface, called by our own manual tool loop in
-the worker. *(Changed after Phase 0 review: the original brief named Anthropic; you chose Gemini,
-Mistral or OpenRouter with your own key.)*
+the worker. _(Changed after Phase 0 review: the original brief named Anthropic; you chose Gemini,
+Mistral or OpenRouter with your own key.)_
 
 - Adapters: **OpenRouter** (default; one key reaches many models, including free `:free`
   variants), **Gemini** (`@google/genai`), **Mistral** (`@mistralai/mistralai`), and a
@@ -641,15 +641,15 @@ about 150 lines.
 
 **Post-LLM guards (code):**
 
-| Check | Action on fail |
-|---|---|
-| SMS reply ≤ `sms_max_chars` (320) | one repair call ("shorten"), then a sentence-boundary trim |
-| At most one `?` | repair once |
-| Price, currency or number claims appear in the KB or tool results of this run | repair once, then send a safe fallback reply and hand off |
-| Times mentioned match `offered_slots` labels | repair once |
-| AI disclosure present on the first outbound when `disclose_ai` | prepended in code, not left to the model |
-| `confidence < threshold` (default 0.55) or `handoff_reason` set | handoff with a holding reply |
-| `next_state_suggestion` not a legal transition | ignored, logged in `guardrail_results` |
+| Check                                                                         | Action on fail                                             |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| SMS reply ≤ `sms_max_chars` (320)                                             | one repair call ("shorten"), then a sentence-boundary trim |
+| At most one `?`                                                               | repair once                                                |
+| Price, currency or number claims appear in the KB or tool results of this run | repair once, then send a safe fallback reply and hand off  |
+| Times mentioned match `offered_slots` labels                                  | repair once                                                |
+| AI disclosure present on the first outbound when `disclose_ai`                | prepended in code, not left to the model                   |
+| `confidence < threshold` (default 0.55) or `handoff_reason` set               | handoff with a holding reply                               |
+| `next_state_suggestion` not a legal transition                                | ignored, logged in `guardrail_results`                     |
 
 ### 6.2 Prompts
 
@@ -667,7 +667,7 @@ the cached system prompt. pgvector can be added later behind the same tool.
 ### 6.4 Evals
 
 - **Scenarios:** `evals/scenarios/*.yaml`. Each has a persona, the lead's tz, scripted lead turns
-  *or* an LLM-played lead with a goal, fixtures (calendar busy blocks, KB), and expectations.
+  _or_ an LLM-played lead with a goal, fixtures (calendar busy blocks, KB), and expectations.
 - **Code checks:** booked yes/no, slot ∈ offered, no tool outside the state, opt-out honored with
   zero LLM calls, reply length, question count, turns to book, cost.
 - **LLM grader** with a rubric (tone, accuracy, no invented facts, handled the objection), scored
@@ -688,25 +688,26 @@ the cached system prompt. pgvector can be added later behind the same tool.
 - `withTenant(orgId, fn)` in `packages/db` opens a transaction, runs
   `SET LOCAL app.org_id = $1`, and passes a scoped Drizzle `tx` to `fn`. There is no other export
   for tenant data, and a lint rule forbids importing the raw client outside `packages/db`.
-- `migrator` is a separate role that owns the tables. A `system` role is used only for the outbox
-  relay and scheduler scans, which read jobs across tenants and then do the work inside
-  `withTenant`.
+- `migrator` is a separate role that owns the tables. `app_system` (ADR-0005) has an explicit
+  permissive policy on every table instead of `BYPASSRLS`, which managed hosts may not allow. It is
+  used only through `withSystem()`: by Better Auth, inbound routing, the outbox relay and the
+  scheduler sweep, which then do per-tenant work inside `withTenant`.
 - Tests: an integration suite creates orgs A and B and asserts that every repository method and
   raw `SELECT` under A's context returns zero rows of B's data. It also proves that forgetting
   `SET LOCAL` returns zero rows, not everything.
 
 ### 7.2 Idempotency and reliability
 
-| Point | Key | Mechanism |
-|---|---|---|
-| Inbound webhook | `(provider, provider_event_id)` | unique constraint + BullMQ `jobId` |
-| Inbound message | `(channel, provider_id)` | unique constraint |
-| Agent run | `conversation` | advisory lock + `processed_at` + `version` check on commit |
-| Outbound message | `outbox.idempotency_key = run_id:seq` | unique constraint; dispatch claims with `status` CAS |
-| Resend email | `Idempotency-Key` header | provider-enforced |
-| Twilio send | none at Twilio | mark `sending` before the call; on a crash with unknown outcome, set `unknown` and reconcile against Twilio's message list instead of resending blindly (risk R3) |
-| Booking | `appointments.idempotency_key`, deterministic Google event ID | see 5.3 |
-| CRM upsert | HubSpot upsert by email/phone + our `external_id` property | naturally idempotent |
+| Point            | Key                                                           | Mechanism                                                                                                                                                         |
+| ---------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Inbound webhook  | `(provider, provider_event_id)`                               | unique constraint + BullMQ `jobId`                                                                                                                                |
+| Inbound message  | `(channel, provider_id)`                                      | unique constraint                                                                                                                                                 |
+| Agent run        | `conversation`                                                | advisory lock + `processed_at` + `version` check on commit                                                                                                        |
+| Outbound message | `outbox.idempotency_key = run_id:seq`                         | unique constraint; dispatch claims with `status` CAS                                                                                                              |
+| Resend email     | `Idempotency-Key` header                                      | provider-enforced                                                                                                                                                 |
+| Twilio send      | none at Twilio                                                | mark `sending` before the call; on a crash with unknown outcome, set `unknown` and reconcile against Twilio's message list instead of resending blindly (risk R3) |
+| Booking          | `appointments.idempotency_key`, deterministic Google event ID | see 5.3                                                                                                                                                           |
+| CRM upsert       | HubSpot upsert by email/phone + our `external_id` property    | naturally idempotent                                                                                                                                              |
 
 Retries: BullMQ `attempts: 8`, `backoff: exponential` with a custom full-jitter strategy (base
 2 s, cap 10 min). Errors are classified as `Retryable` or `Fatal`, and `Fatal` skips the retries.
@@ -726,7 +727,8 @@ replay is safe.
   message bodies (off by default in production logs).
 - `@fastify/rate-limit` backed by Redis on public endpoints (per IP and per source key).
 - CSRF: the dashboard calls the API same-site through Next.js rewrites, with cookies set
-  `SameSite=Lax`, Better Auth's origin check, and a double-submit token on mutating routes.
+  `SameSite=Lax`. State-changing routes reject requests whose `Origin`/`Referer` is not the
+  dashboard (ADR-0017), and Better Auth applies its own origin check.
 - Consent: `consent_records` stores the form URL, the checkbox text shown and a timestamp.
   Opt-out keywords are handled before the LLM, and Twilio Advanced Opt-Out stays on as a second
   layer.
@@ -749,56 +751,57 @@ replay is safe.
 
 ## 8. Key decisions and trade-offs
 
-| # | Decision | Chosen | Alternatives | Why |
-|---|---|---|---|---|
-| D1 | API framework | **Fastify** + `fastify-type-provider-zod` + `@fastify/swagger` | NestJS | Smaller, faster, and Zod schemas become OpenAPI with no decorators or extra DTO layer. NestJS's DI adds little in a codebase this size. |
-| D2 | Auth | **Better Auth** with the organization plugin, mounted in `apps/api` | Auth.js | Better Auth ships organizations, invitations and roles. Auth.js has no orgs, so we would build them. |
-| D3 | Tenant isolation | RLS + a single `withTenant` data-access layer | app-layer filtering only, or a schema per tenant | Two layers of defense at low cost. A schema per tenant makes migrations painful. |
-| D4 | Per-conversation serialization | Postgres advisory lock + debounced, deduped agent job | BullMQ Pro groups (paid), Redis Redlock | Free and correct even if Redis loses state, and it coalesces message bursts. |
-| D5 | Outbox | Postgres table + relay polling with `SKIP LOCKED` (plus LISTEN/NOTIFY to wake it) | Debezium / CDC | Boring, adds no infrastructure, and gives sub-second latency with NOTIFY. |
-| D6 | Scheduled work | `scheduled_jobs` in Postgres + a 30 s sweeper | BullMQ delayed jobs only | Cancellable with SQL, visible in the UI, survives Redis loss. |
-| D7 | Booking write path | Synchronous, idempotent provider call inside the tool (deviates from rule 3) | via the outbox | The reply must reflect the real booking result. See 5.3. |
-| D8 | Agent loop + LLM | Own manual tool loop over a provider-agnostic `LlmProvider`; OpenRouter default, Gemini and Mistral adapters, scripted mock; structured turn via a terminal `respond` tool | A hosted agent framework; native JSON-schema modes | Tools are gated by state and run inside the RLS transaction. A `respond` tool is the one structured-output method all three providers support. |
-| D9 | KB retrieval | Postgres FTS + summary in the cached prompt | pgvector + embeddings vendor | No extra vendor, and KBs are small. |
-| D10 | Time library | **Luxon** (IANA zones, DST-safe arithmetic) | date-fns-tz, Temporal polyfill | Mature and its DST behavior is explicit. Temporal can replace it once Node ships it unflagged. |
-| D11 | Lead time zone | phone number → region (libphonenumber + area-code map); ask if ambiguous; else the business tz; always name the zone in times | IP geolocation | Leads come by SMS, so there's no IP. Asking is cheap, and the agent confirms the zone when offering times. |
-| D12 | IDs | UUIDv7 | serial, cuid | Sort by time, safe to expose, no enumeration. |
-| D13 | Realtime inbox | Server-Sent Events from the API, fed by Redis pub/sub | WebSockets, polling | One-way is enough, and it works through proxies. |
-| D14 | Load test | k6 | autocannon | Scenario scripting, and it can drive the mock providers. |
-| D15 | Mock adapters | In-process mocks that write to a `mock_outbox` table plus Mailpit for email; the simulator reads and writes through them | WireMock | Zero external dependencies, and e2e tests can assert on what was "sent". |
-| D16 | Hosting (free) | **Phase 7 decision.** Lead option: one Oracle Cloud Always Free ARM VM running the same Docker Compose stack (always on, enough RAM for Postgres + Redis + 3 apps). Fallback: Vercel (web) + Neon (Postgres) + Upstash (Redis) + one free container host running api and worker in a single process. | Railway, Fly.io (no free tier) | Free tiers that sleep break the 60 s reply promise, and BullMQ polling can exhaust Upstash's free command quota. So the code keeps api and worker as importable `start()` functions, which allows a combined single-process mode. |
+| #   | Decision                       | Chosen                                                                                                                                                                                                                                                                                               | Alternatives                                       | Why                                                                                                                                                                                                                               |
+| --- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | API framework                  | **Fastify** + `fastify-type-provider-zod` + `@fastify/swagger`                                                                                                                                                                                                                                       | NestJS                                             | Smaller, faster, and Zod schemas become OpenAPI with no decorators or extra DTO layer. NestJS's DI adds little in a codebase this size.                                                                                           |
+| D2  | Auth                           | **Better Auth** with the organization plugin, mounted in `apps/api`                                                                                                                                                                                                                                  | Auth.js                                            | Better Auth ships organizations, invitations and roles. Auth.js has no orgs, so we would build them.                                                                                                                              |
+| D3  | Tenant isolation               | RLS + a single `withTenant` data-access layer                                                                                                                                                                                                                                                        | app-layer filtering only, or a schema per tenant   | Two layers of defense at low cost. A schema per tenant makes migrations painful.                                                                                                                                                  |
+| D4  | Per-conversation serialization | Postgres advisory lock + debounced, deduped agent job                                                                                                                                                                                                                                                | BullMQ Pro groups (paid), Redis Redlock            | Free and correct even if Redis loses state, and it coalesces message bursts.                                                                                                                                                      |
+| D5  | Outbox                         | Postgres table + relay polling with `SKIP LOCKED` (plus LISTEN/NOTIFY to wake it)                                                                                                                                                                                                                    | Debezium / CDC                                     | Boring, adds no infrastructure, and gives sub-second latency with NOTIFY.                                                                                                                                                         |
+| D6  | Scheduled work                 | `scheduled_jobs` in Postgres + a 30 s sweeper                                                                                                                                                                                                                                                        | BullMQ delayed jobs only                           | Cancellable with SQL, visible in the UI, survives Redis loss.                                                                                                                                                                     |
+| D7  | Booking write path             | Synchronous, idempotent provider call inside the tool (deviates from rule 3)                                                                                                                                                                                                                         | via the outbox                                     | The reply must reflect the real booking result. See 5.3.                                                                                                                                                                          |
+| D8  | Agent loop + LLM               | Own manual tool loop over a provider-agnostic `LlmProvider`; OpenRouter default, Gemini and Mistral adapters, scripted mock; structured turn via a terminal `respond` tool                                                                                                                           | A hosted agent framework; native JSON-schema modes | Tools are gated by state and run inside the RLS transaction. A `respond` tool is the one structured-output method all three providers support.                                                                                    |
+| D9  | KB retrieval                   | Postgres FTS + summary in the cached prompt                                                                                                                                                                                                                                                          | pgvector + embeddings vendor                       | No extra vendor, and KBs are small.                                                                                                                                                                                               |
+| D10 | Time library                   | **Luxon** (IANA zones, DST-safe arithmetic)                                                                                                                                                                                                                                                          | date-fns-tz, Temporal polyfill                     | Mature and its DST behavior is explicit. Temporal can replace it once Node ships it unflagged.                                                                                                                                    |
+| D11 | Lead time zone                 | phone number → region (libphonenumber + area-code map); ask if ambiguous; else the business tz; always name the zone in times                                                                                                                                                                        | IP geolocation                                     | Leads come by SMS, so there's no IP. Asking is cheap, and the agent confirms the zone when offering times.                                                                                                                        |
+| D12 | IDs                            | UUIDv7                                                                                                                                                                                                                                                                                               | serial, cuid                                       | Sort by time, safe to expose, no enumeration.                                                                                                                                                                                     |
+| D13 | Realtime inbox                 | Server-Sent Events from the API, fed by Redis pub/sub                                                                                                                                                                                                                                                | WebSockets, polling                                | One-way is enough, and it works through proxies.                                                                                                                                                                                  |
+| D14 | Load test                      | k6                                                                                                                                                                                                                                                                                                   | autocannon                                         | Scenario scripting, and it can drive the mock providers.                                                                                                                                                                          |
+| D15 | Mock adapters                  | In-process mocks that write to a `mock_outbox` table plus Mailpit for email; the simulator reads and writes through them                                                                                                                                                                             | WireMock                                           | Zero external dependencies, and e2e tests can assert on what was "sent".                                                                                                                                                          |
+| D16 | Hosting (free)                 | **Phase 7 decision.** Lead option: one Oracle Cloud Always Free ARM VM running the same Docker Compose stack (always on, enough RAM for Postgres + Redis + 3 apps). Fallback: Vercel (web) + Neon (Postgres) + Upstash (Redis) + one free container host running api and worker in a single process. | Railway, Fly.io (no free tier)                     | Free tiers that sleep break the 60 s reply promise, and BullMQ polling can exhaust Upstash's free command quota. So the code keeps api and worker as importable `start()` functions, which allows a combined single-process mode. |
 
 ---
 
 ## 9. Risks
 
-| # | Risk | Impact | Mitigation |
-|---|---|---|---|
-| R1 | **"CANCEL" collision.** Carriers and Twilio treat a bare `CANCEL` as an opt-out, but leads say it to cancel a meeting. | The lead is unsubscribed when they meant to cancel; Twilio blocks further sends. | Follow carrier rules: a single-word message in the opt-out list is an opt-out. Reminders say "reply C to cancel or R to reschedule". Phrases like "cancel my appointment" are not single-word, so they reach the agent. Needs your approval. |
-| R2 | LLM latency, outages or free-tier rate limits push the reply past 60 s | Speed promise broken | 20 s timeout, `Retry-After` handling, optional second provider as fallback. After a failure, send a safe templated holding reply ("Thanks {name}! Checking a couple of things, back in a moment") and retry the turn. |
-| R3 | Twilio has no idempotency key | A duplicate SMS after a crash at exactly the wrong moment | The `unknown` state plus reconciliation. Rare, documented, and observable. |
-| R4 | Invented facts (prices, availability) | Legal and trust damage | Facts come only from tools/KB, a code check on numbers, and evals focused on it. |
-| R5 | WhatsApp 24 h window and template approval | Follow-ups and first touches on WhatsApp fail | Template registry per tenant. The first touch on WhatsApp requires an approved template, and the UI warns about it. |
-| R6 | TCPA/10DLC registration takes weeks for real US SMS | Real-SMS demo is blocked | The whole system runs on mocks. For the portfolio demo, use a Twilio trial or toll-free verified number. |
-| R7 | Google OAuth verification for the calendar scope (sensitive scope) | Real tenants see "unverified app" | Test-mode OAuth for the demo. Cal.com covers most users. |
-| R8 | Eval flakiness and cost in CI | Noisy CI, bills | Fixed fixtures, scripted leads for the gating set, scores averaged over 2 runs for LLM-played leads, path-filtered runs. |
-| R9 | Model quality varies a lot between providers and free models (tool-calling reliability especially) | Bad replies, failed bookings | Eval matrix in Phase 3 across the models your key can reach; you pick based on the data. Zod re-validation of every tool call. |
-| R10 | RLS mistakes (a missing policy on a new table) | Data leak between tenants | A migration test fails if any table with `organization_id` lacks RLS + a policy. Plus the cross-tenant suite. |
-| R11 | DST edges and lead/business time-zone mismatch | Wrong meeting time | Property-based tests (fast-check) across DST transitions in several zones. The zone is always named. |
-| R12 | Windows dev environment: pnpm isn't installed, and Testcontainers needs Docker Desktop running | Setup friction | `corepack enable` in the README. CI runs on Linux. |
-| R13 | Scope: 8 phases is a large build | Never finishing | Each phase ships something you can run. Phases 1–4 already make a usable vertical slice on mocks. |
-| R14 | Free hosting limits (sleeping instances, Redis command quotas, small RAM) | Slow first replies, stalled queues | D16: prefer one always-on free VM; keep a single-process mode. |
+| #   | Risk                                                                                                                   | Impact                                                                           | Mitigation                                                                                                                                                                                                                                   |
+| --- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R1  | **"CANCEL" collision.** Carriers and Twilio treat a bare `CANCEL` as an opt-out, but leads say it to cancel a meeting. | The lead is unsubscribed when they meant to cancel; Twilio blocks further sends. | Follow carrier rules: a single-word message in the opt-out list is an opt-out. Reminders say "reply C to cancel or R to reschedule". Phrases like "cancel my appointment" are not single-word, so they reach the agent. Needs your approval. |
+| R2  | LLM latency, outages or free-tier rate limits push the reply past 60 s                                                 | Speed promise broken                                                             | 20 s timeout, `Retry-After` handling, optional second provider as fallback. After a failure, send a safe templated holding reply ("Thanks {name}! Checking a couple of things, back in a moment") and retry the turn.                        |
+| R3  | Twilio has no idempotency key                                                                                          | A duplicate SMS after a crash at exactly the wrong moment                        | The `unknown` state plus reconciliation. Rare, documented, and observable.                                                                                                                                                                   |
+| R4  | Invented facts (prices, availability)                                                                                  | Legal and trust damage                                                           | Facts come only from tools/KB, a code check on numbers, and evals focused on it.                                                                                                                                                             |
+| R5  | WhatsApp 24 h window and template approval                                                                             | Follow-ups and first touches on WhatsApp fail                                    | Template registry per tenant. The first touch on WhatsApp requires an approved template, and the UI warns about it.                                                                                                                          |
+| R6  | TCPA/10DLC registration takes weeks for real US SMS                                                                    | Real-SMS demo is blocked                                                         | The whole system runs on mocks. For the portfolio demo, use a Twilio trial or toll-free verified number.                                                                                                                                     |
+| R7  | Google OAuth verification for the calendar scope (sensitive scope)                                                     | Real tenants see "unverified app"                                                | Test-mode OAuth for the demo. Cal.com covers most users.                                                                                                                                                                                     |
+| R8  | Eval flakiness and cost in CI                                                                                          | Noisy CI, bills                                                                  | Fixed fixtures, scripted leads for the gating set, scores averaged over 2 runs for LLM-played leads, path-filtered runs.                                                                                                                     |
+| R9  | Model quality varies a lot between providers and free models (tool-calling reliability especially)                     | Bad replies, failed bookings                                                     | Eval matrix in Phase 3 across the models your key can reach; you pick based on the data. Zod re-validation of every tool call.                                                                                                               |
+| R10 | RLS mistakes (a missing policy on a new table)                                                                         | Data leak between tenants                                                        | A migration test fails if any table with `organization_id` lacks RLS + a policy. Plus the cross-tenant suite.                                                                                                                                |
+| R11 | DST edges and lead/business time-zone mismatch                                                                         | Wrong meeting time                                                               | Property-based tests (fast-check) across DST transitions in several zones. The zone is always named.                                                                                                                                         |
+| R12 | Windows dev environment: pnpm isn't installed, and Testcontainers needs Docker Desktop running                         | Setup friction                                                                   | `corepack enable` in the README. CI runs on Linux.                                                                                                                                                                                           |
+| R13 | Scope: 8 phases is a large build                                                                                       | Never finishing                                                                  | Each phase ships something you can run. Phases 1–4 already make a usable vertical slice on mocks.                                                                                                                                            |
+| R14 | Free hosting limits (sleeping instances, Redis command quotas, small RAM)                                              | Slow first replies, stalled queues                                               | D16: prefer one always-on free VM; keep a single-process mode.                                                                                                                                                                               |
 
 ---
 
 ## 10. Phase plan (task breakdown)
 
 **Phase 1 — Foundation:** git init and repo hygiene · pnpm + Turborepo + TS project refs + ESLint
-+ Prettier · `packages/shared` env config (Zod, fail fast) + logger · Docker Compose (Postgres 17,
-Redis 7, Mailpit, Jaeger) · `packages/db` schema for every table above + RLS SQL + roles +
-`withTenant` + seed (Acme Realty) · cross-tenant RLS test (Testcontainers) · Better Auth with orgs
-and roles in `apps/api`, sign-in pages in `apps/web` · health endpoints · OTel bootstrap · GitHub
-Actions (lint, typecheck, unit, integration) · ADRs 0001–0015 · RUNBOOK skeleton.
+
+- Prettier · `packages/shared` env config (Zod, fail fast) + logger · Docker Compose (Postgres 17,
+  Redis 7, Mailpit, Jaeger) · `packages/db` schema for every table above + RLS SQL + roles +
+  `withTenant` + seed (Acme Realty) · cross-tenant RLS test (Testcontainers) · Better Auth with orgs
+  and roles in `apps/api`, sign-in pages in `apps/web` · health endpoints · OTel bootstrap · GitHub
+  Actions (lint, typecheck, unit, integration) · ADRs 0001–0015 · RUNBOOK skeleton.
 
 **Phase 2 — Messaging pipeline:** adapter interfaces + mocks · webhook intake (signatures,
 `webhook_events`) · ingest processor · outbox table + relay + dispatch · retries, jitter, DLQ +
@@ -830,13 +833,13 @@ results section · seeded Acme Realty tenant.
 
 ## 11. Resolved questions (2026-12-09)
 
-| Question | Answer |
-|---|---|
-| Product name | Keep `[PRODUCT_NAME]` for now |
-| Model | Your choice of Gemini, Mistral or OpenRouter (key provided later); mock until then |
-| Deployment | Free hosting (D16), decided in Phase 7 |
-| Market | US first, nothing hard-coded |
-| Quiet hours | Replies to lead-started messages within 5 min are exempt; proactive sends wait |
-| Sign-in | Email + password, Google, magic link |
-| Billing / remote | Stripe out of scope; local git, GitHub remote later |
-| Booking outside outbox (D7), "CANCEL" handling (R1) | Accepted |
+| Question                                            | Answer                                                                             |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Product name                                        | Keep `[PRODUCT_NAME]` for now                                                      |
+| Model                                               | Your choice of Gemini, Mistral or OpenRouter (key provided later); mock until then |
+| Deployment                                          | Free hosting (D16), decided in Phase 7                                             |
+| Market                                              | US first, nothing hard-coded                                                       |
+| Quiet hours                                         | Replies to lead-started messages within 5 min are exempt; proactive sends wait     |
+| Sign-in                                             | Email + password, Google, magic link                                               |
+| Billing / remote                                    | Stripe out of scope; local git, GitHub remote later                                |
+| Booking outside outbox (D7), "CANCEL" handling (R1) | Accepted                                                                           |

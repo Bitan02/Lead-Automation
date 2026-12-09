@@ -1,8 +1,17 @@
 import { sql } from "drizzle-orm";
-import { boolean, customType, index, integer, jsonb, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  customType,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 import { createdAt, pk, tenantPolicies, updatedAt } from "./_helpers";
 import { organizations } from "./auth";
-
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
 const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
@@ -19,8 +28,12 @@ export const integrations = pgTable(
     id: pk(),
     organizationId: orgFk(),
     kind: text("kind", { enum: ["calendar", "crm", "messaging", "email"] }).notNull(),
-    provider: text("provider", { enum: ["mock", "google", "calcom", "hubspot", "twilio", "resend"] }).notNull(),
-    status: text("status", { enum: ["connected", "error", "disconnected"] }).notNull().default("connected"),
+    provider: text("provider", {
+      enum: ["mock", "google", "calcom", "hubspot", "twilio", "resend"],
+    }).notNull(),
+    status: text("status", { enum: ["connected", "error", "disconnected"] })
+      .notNull()
+      .default("connected"),
     secretCiphertext: bytea("secret_ciphertext"),
     dekCiphertext: bytea("dek_ciphertext"),
     keyVersion: integer("key_version"),
@@ -29,7 +42,10 @@ export const integrations = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("integrations_org_kind_idx").on(t.organizationId, t.kind), ...tenantPolicies(t.organizationId, "integrations")],
+  (t) => [
+    index("integrations_org_kind_idx").on(t.organizationId, t.kind),
+    ...tenantPolicies(t.organizationId, "integrations"),
+  ],
 );
 
 /** Maps an inbound address (phone number, WhatsApp number, inbound email) to its tenant. */
@@ -61,11 +77,16 @@ export const leadSources = pgTable(
     secretCiphertext: bytea("secret_ciphertext"),
     dekCiphertext: bytea("dek_ciphertext"),
     keyVersion: integer("key_version"),
-    preferredChannel: text("preferred_channel", { enum: ["sms", "whatsapp", "email"] }).notNull().default("sms"),
+    preferredChannel: text("preferred_channel", { enum: ["sms", "whatsapp", "email"] })
+      .notNull()
+      .default("sms"),
     active: boolean("active").notNull().default(true),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("lead_sources_public_key_uq").on(t.publicKey), ...tenantPolicies(t.organizationId, "lead_sources")],
+  (t) => [
+    uniqueIndex("lead_sources_public_key_uq").on(t.publicKey),
+    ...tenantPolicies(t.organizationId, "lead_sources"),
+  ],
 );
 
 export interface QuietHours {
@@ -131,7 +152,10 @@ export const kbDocuments = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("kb_documents_org_idx").on(t.organizationId), ...tenantPolicies(t.organizationId, "kb_documents")],
+  (t) => [
+    index("kb_documents_org_idx").on(t.organizationId),
+    ...tenantPolicies(t.organizationId, "kb_documents"),
+  ],
 );
 
 export const kbChunks = pgTable(
@@ -178,7 +202,10 @@ export const bookingRules = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("booking_rules_org_idx").on(t.organizationId), ...tenantPolicies(t.organizationId, "booking_rules")],
+  (t) => [
+    index("booking_rules_org_idx").on(t.organizationId),
+    ...tenantPolicies(t.organizationId, "booking_rules"),
+  ],
 );
 
 export const followUpSequences = pgTable(

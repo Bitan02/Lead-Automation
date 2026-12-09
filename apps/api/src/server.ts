@@ -75,7 +75,9 @@ export async function buildServer(deps: ServerDeps) {
   await app.register(swagger, {
     openapi: {
       info: { title: "Lead Automation API", version: "0.1.0" },
-      components: { securitySchemes: { session: { type: "apiKey", in: "cookie", name: "better-auth.session_token" } } },
+      components: {
+        securitySchemes: { session: { type: "apiKey", in: "cookie", name: "better-auth.session_token" } },
+      },
     },
     transform: jsonSchemaTransform,
   });

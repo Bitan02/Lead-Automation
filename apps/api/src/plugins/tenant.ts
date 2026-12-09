@@ -34,7 +34,9 @@ export function createTenantGuard(deps: { auth: Auth; db: Database }) {
         tx
           .select({ role: schema.memberships.role })
           .from(schema.memberships)
-          .where(and(eq(schema.memberships.organizationId, orgId), eq(schema.memberships.userId, session.user.id))),
+          .where(
+            and(eq(schema.memberships.organizationId, orgId), eq(schema.memberships.userId, session.user.id)),
+          ),
       );
       if (!member) throw forbidden("You are not a member of this organization");
       if (permission && !roleHas(member.role, permission)) throw forbidden();

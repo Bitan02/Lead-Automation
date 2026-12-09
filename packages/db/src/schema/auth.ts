@@ -85,7 +85,10 @@ export const invitations = pgTable(
     expiresAt: tstz("expires_at").notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index("invitations_org_idx").on(t.organizationId), ...tenantPolicies(t.organizationId, "invitations")],
+  (t) => [
+    index("invitations_org_idx").on(t.organizationId),
+    ...tenantPolicies(t.organizationId, "invitations"),
+  ],
 );
 
 const systemOnly = (name: string) => [
@@ -107,7 +110,11 @@ export const sessions = pgTable(
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [uniqueIndex("sessions_token_uq").on(t.token), index("sessions_user_idx").on(t.userId), ...systemOnly("sessions")],
+  (t) => [
+    uniqueIndex("sessions_token_uq").on(t.token),
+    index("sessions_user_idx").on(t.userId),
+    ...systemOnly("sessions"),
+  ],
 );
 
 export const accounts = pgTable(
@@ -144,4 +151,3 @@ export const verifications = pgTable(
   },
   (t) => [index("verifications_identifier_idx").on(t.identifier), ...systemOnly("verifications")],
 );
-

@@ -21,7 +21,10 @@ afterAll(async () => {
   await redisC?.stop();
 });
 
-async function run(name: string, handler: (data: { n: number }, job: Job<JobEnvelope<{ n: number }>>) => Promise<unknown>) {
+async function run(
+  name: string,
+  handler: (data: { n: number }, job: Job<JobEnvelope<{ n: number }>>) => Promise<unknown>,
+) {
   const queue = new Queue(name, { connection, defaultJobOptions: { ...defaultJobOptions, attempts: 4 } });
   const events = new QueueEvents(name, { connection: createRedis(redisC.getConnectionUrl()) });
   await events.waitUntilReady();

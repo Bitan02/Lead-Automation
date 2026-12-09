@@ -20,7 +20,10 @@ export interface SeedOptions {
   smsNumber?: string;
 }
 
-export async function seed(migratorUrl: string, opts: SeedOptions = {}): Promise<{ orgId: string; ownerId: string }> {
+export async function seed(
+  migratorUrl: string,
+  opts: SeedOptions = {},
+): Promise<{ orgId: string; ownerId: string }> {
   const slug = opts.slug ?? "acme-realty";
   const name = opts.name ?? "Acme Realty";
   const ownerEmail = opts.ownerEmail ?? "owner@acme-realty.test";
@@ -31,7 +34,10 @@ export async function seed(migratorUrl: string, opts: SeedOptions = {}): Promise
   try {
     const existing = await db.select().from(s.organizations).where(eq(s.organizations.slug, slug));
     if (existing[0]) {
-      const [m] = await db.select().from(s.memberships).where(eq(s.memberships.organizationId, existing[0].id));
+      const [m] = await db
+        .select()
+        .from(s.memberships)
+        .where(eq(s.memberships.organizationId, existing[0].id));
       return { orgId: existing[0].id, ownerId: m!.userId };
     }
 
@@ -72,11 +78,39 @@ export async function seed(migratorUrl: string, opts: SeedOptions = {}): Promise
       await tx.insert(s.qualificationConfigs).values({
         organizationId: orgId,
         questions: [
-          { key: "intent", prompt: "Are you looking to buy, sell, or both?", type: "enum", options: ["buy", "sell", "both"], required: true },
-          { key: "area", prompt: "Which neighborhoods or cities are you interested in?", type: "text", required: true },
-          { key: "budget_usd", prompt: "What price range are you considering?", type: "number", required: true, disqualifyIf: { op: "lt", value: 100000 } },
-          { key: "timeline", prompt: "When are you hoping to move?", type: "enum", options: ["0-3 months", "3-6 months", "6-12 months", "12+ months"], required: true },
-          { key: "preapproved", prompt: "Are you pre-approved for a mortgage?", type: "boolean", required: false },
+          {
+            key: "intent",
+            prompt: "Are you looking to buy, sell, or both?",
+            type: "enum",
+            options: ["buy", "sell", "both"],
+            required: true,
+          },
+          {
+            key: "area",
+            prompt: "Which neighborhoods or cities are you interested in?",
+            type: "text",
+            required: true,
+          },
+          {
+            key: "budget_usd",
+            prompt: "What price range are you considering?",
+            type: "number",
+            required: true,
+            disqualifyIf: { op: "lt", value: 100000 },
+          },
+          {
+            key: "timeline",
+            prompt: "When are you hoping to move?",
+            type: "enum",
+            options: ["0-3 months", "3-6 months", "6-12 months", "12+ months"],
+            required: true,
+          },
+          {
+            key: "preapproved",
+            prompt: "Are you pre-approved for a mortgage?",
+            type: "boolean",
+            required: false,
+          },
         ],
       });
 
@@ -87,7 +121,14 @@ export async function seed(migratorUrl: string, opts: SeedOptions = {}): Promise
         durationMin: 30,
         bufferBeforeMin: 0,
         bufferAfterMin: 15,
-        workingHours: { "1": weekday, "2": weekday, "3": weekday, "4": weekday, "5": weekday, "6": [{ start: "10:00", end: "14:00" }] },
+        workingHours: {
+          "1": weekday,
+          "2": weekday,
+          "3": weekday,
+          "4": weekday,
+          "5": weekday,
+          "6": [{ start: "10:00", end: "14:00" }],
+        },
         minNoticeMin: 120,
         maxDaysAhead: 14,
       });
@@ -107,13 +148,28 @@ export async function seed(migratorUrl: string, opts: SeedOptions = {}): Promise
         },
       ];
       for (const d of docs) {
-        const [doc] = await tx.insert(s.kbDocuments).values({ organizationId: orgId, ...d }).returning();
+        const [doc] = await tx
+          .insert(s.kbDocuments)
+          .values({ organizationId: orgId, ...d })
+          .returning();
         await tx.insert(s.kbChunks).values({ organizationId: orgId, documentId: doc!.id, content: d.body });
       }
 
       await tx.insert(s.leadSources).values([
-        { organizationId: orgId, kind: "form", name: "Website contact form", publicKey: `${slug}-website-form`, preferredChannel: "sms" },
-        { organizationId: orgId, kind: "webhook", name: "Zapier (Facebook Lead Ads)", publicKey: `${slug}-zapier`, preferredChannel: "sms" },
+        {
+          organizationId: orgId,
+          kind: "form",
+          name: "Website contact form",
+          publicKey: `${slug}-website-form`,
+          preferredChannel: "sms",
+        },
+        {
+          organizationId: orgId,
+          kind: "webhook",
+          name: "Zapier (Facebook Lead Ads)",
+          publicKey: `${slug}-zapier`,
+          preferredChannel: "sms",
+        },
       ]);
       await tx.insert(s.channelAddresses).values([
         { organizationId: orgId, channel: "sms", address: smsNumber },
@@ -130,9 +186,27 @@ export async function seed(migratorUrl: string, opts: SeedOptions = {}): Promise
         .values({ organizationId: orgId, name: "Default nudges" })
         .returning();
       await tx.insert(s.followUpSteps).values([
-        { organizationId: orgId, sequenceId: seq!.id, stepNo: 1, delayMinutes: 60 * 24, templateHint: "gentle check-in" },
-        { organizationId: orgId, sequenceId: seq!.id, stepNo: 2, delayMinutes: 60 * 24 * 3, templateHint: "share one useful fact, ask one question" },
-        { organizationId: orgId, sequenceId: seq!.id, stepNo: 3, delayMinutes: 60 * 24 * 7, templateHint: "last message, leave the door open" },
+        {
+          organizationId: orgId,
+          sequenceId: seq!.id,
+          stepNo: 1,
+          delayMinutes: 60 * 24,
+          templateHint: "gentle check-in",
+        },
+        {
+          organizationId: orgId,
+          sequenceId: seq!.id,
+          stepNo: 2,
+          delayMinutes: 60 * 24 * 3,
+          templateHint: "share one useful fact, ask one question",
+        },
+        {
+          organizationId: orgId,
+          sequenceId: seq!.id,
+          stepNo: 3,
+          delayMinutes: 60 * 24 * 7,
+          templateHint: "last message, leave the door open",
+        },
       ]);
 
       return { orgId, ownerId: owner!.id };

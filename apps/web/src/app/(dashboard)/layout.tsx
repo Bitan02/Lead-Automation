@@ -15,7 +15,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4">
           <div className="flex items-center gap-3">
             <span className="font-semibold">Lead Automation</span>
-            {org && <span className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">{org.name}</span>}
+            {org && (
+              <span className="rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground">{org.name}</span>
+            )}
           </div>
           <div className="flex items-center gap-3 text-sm">
             {session && <span className="text-muted-foreground">{session.user.email}</span>}

@@ -84,7 +84,11 @@ export function createAuth(opts: CreateAuthOptions) {
       }),
       magicLink({
         async sendMagicLink({ email, url }) {
-          await opts.sendEmail({ to: email, subject: "Your sign-in link", text: `Sign in: ${url}\n\nThis link expires in 5 minutes.` });
+          await opts.sendEmail({
+            to: email,
+            subject: "Your sign-in link",
+            text: `Sign in: ${url}\n\nThis link expires in 5 minutes.`,
+          });
         },
       }),
     ],

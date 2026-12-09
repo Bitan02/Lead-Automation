@@ -41,7 +41,12 @@ async function makeApp(authRateLimitPerMin: number) {
 class Client {
   cookies = new Map<string, string>();
   constructor(private readonly server: App) {}
-  async req(method: "GET" | "POST" | "PATCH", url: string, body?: unknown, headers: Record<string, string> = {}) {
+  async req(
+    method: "GET" | "POST" | "PATCH",
+    url: string,
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ) {
     const res = await this.server.inject({
       method,
       url,
@@ -53,15 +58,22 @@ class Client {
       },
     });
     for (const c of res.cookies) this.cookies.set(c.name, c.value);
-    return { status: res.statusCode, // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test helper over untyped JSON
-      json: () => res.json() as Record<string, any>, raw: res };
+    return {
+      status: res.statusCode, // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test helper over untyped JSON
+      json: () => res.json() as Record<string, any>,
+      raw: res,
+    };
   }
 }
 
 async function signUpWithOrg(name: string, slug: string) {
   const c = new Client(app);
   const email = `${slug}@example.test`;
-  const r = await c.req("POST", "/api/auth/sign-up/email", { name, email, password: "correct-horse-battery" });
+  const r = await c.req("POST", "/api/auth/sign-up/email", {
+    name,
+    email,
+    password: "correct-horse-battery",
+  });
   expect(r.status).toBe(200);
   const org = await c.req("POST", "/api/auth/organization/create", { name, slug });
   expect(org.status).toBe(200);
@@ -95,7 +107,9 @@ describe("health", () => {
 
   it("serves OpenAPI docs", async () => {
     const spec = (await app.inject("/docs/json")).json();
-    expect(Object.keys(spec.paths)).toEqual(expect.arrayContaining(["/v1/me", "/v1/leads", "/v1/organization"]));
+    expect(Object.keys(spec.paths)).toEqual(
+      expect.arrayContaining(["/v1/me", "/v1/leads", "/v1/organization"]),
+    );
   });
 
   it("echoes or generates a request id", async () => {
@@ -122,7 +136,10 @@ describe("auth, organizations and tenant scoping", () => {
 
   it("a new sign-in opens the user's organization without picking one", async () => {
     const c = new Client(app);
-    const res = await c.req("POST", "/api/auth/sign-in/email", { email: A.email, password: "correct-horse-battery" });
+    const res = await c.req("POST", "/api/auth/sign-in/email", {
+      email: A.email,
+      password: "correct-horse-battery",
+    });
     expect(res.status).toBe(200);
     const me = await c.req("GET", "/v1/me");
     expect(me.status).toBe(200);
@@ -156,7 +173,9 @@ describe("auth, organizations and tenant scoping", () => {
     expect(after.status).toBe(403);
     expect(JSON.stringify(after.json())).not.toContain("Alpha lead");
     // B can select its own organization again.
-    expect((await B.client.req("POST", "/api/auth/organization/set-active", { organizationId: B.orgId })).status).toBe(200);
+    expect(
+      (await B.client.req("POST", "/api/auth/organization/set-active", { organizationId: B.orgId })).status,
+    ).toBe(200);
     const own = (await B.client.req("GET", "/v1/leads")).json();
     expect(own.items.map((l: { name: string }) => l.name)).toEqual(["Beta lead"]);
   });
@@ -187,9 +206,13 @@ describe("auth, organizations and tenant scoping", () => {
       password: "correct-horse-battery",
     });
     await withMigrator(tdb.migratorUrl, (m) =>
-      m.insert(schema.memberships).values({ organizationId: A.orgId, userId: signup.json().user.id, role: "agent_viewer" }),
+      m
+        .insert(schema.memberships)
+        .values({ organizationId: A.orgId, userId: signup.json().user.id, role: "agent_viewer" }),
     );
-    expect((await viewer.req("POST", "/api/auth/organization/set-active", { organizationId: A.orgId })).status).toBe(200);
+    expect(
+      (await viewer.req("POST", "/api/auth/organization/set-active", { organizationId: A.orgId })).status,
+    ).toBe(200);
 
     expect((await viewer.req("GET", "/v1/leads")).status).toBe(200);
     const patch = await viewer.req("PATCH", "/v1/organization", { name: "Hijacked" });
@@ -198,7 +221,12 @@ describe("auth, organizations and tenant scoping", () => {
   });
 
   it("rejects state-changing requests from another origin (CSRF)", async () => {
-    const evil = await A.client.req("PATCH", "/v1/organization", { name: "Evil" }, { origin: "https://evil.example" });
+    const evil = await A.client.req(
+      "PATCH",
+      "/v1/organization",
+      { name: "Evil" },
+      { origin: "https://evil.example" },
+    );
     expect(evil.status).toBe(403);
     expect(evil.json().error.code).toBe("csrf_rejected");
     const none = await app.inject({ method: "PATCH", url: "/v1/organization", payload: { name: "x" } });

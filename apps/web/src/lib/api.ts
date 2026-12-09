@@ -17,7 +17,11 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   });
   const body = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) {
-    throw new ApiError(res.status, body?.error?.code ?? "error", body?.error?.message ?? `Request failed (${res.status})`);
+    throw new ApiError(
+      res.status,
+      body?.error?.code ?? "error",
+      body?.error?.message ?? `Request failed (${res.status})`,
+    );
   }
   return body as T;
 }

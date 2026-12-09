@@ -8,8 +8,16 @@ import { getContext } from "../context";
 describe("logger redaction", () => {
   it("censors secrets and PII and adds context ids", () => {
     const lines: string[] = [];
-    const sink = new Writable({ write(chunk, _e, cb) { lines.push(chunk.toString()); cb(); } });
-    const log = pino({ redact: { paths: REDACT_PATHS, censor: "[redacted]" }, mixin: () => ({ ...getContext() }) }, sink);
+    const sink = new Writable({
+      write(chunk, _e, cb) {
+        lines.push(chunk.toString());
+        cb();
+      },
+    });
+    const log = pino(
+      { redact: { paths: REDACT_PATHS, censor: "[redacted]" }, mixin: () => ({ ...getContext() }) },
+      sink,
+    );
     runWithContext({ orgId: "org_1", conversationId: "c_1" }, () => {
       log.info({ lead: { phone: "+15551234567", email: "a@b.com" }, apiKey: "sk_123" }, "hello");
     });

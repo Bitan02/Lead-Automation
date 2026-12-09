@@ -1,9 +1,4 @@
-import {
-  APPOINTMENT_STATUSES,
-  CHANNELS,
-  CONVERSATION_STATES,
-  MESSAGE_STATUSES,
-} from "@repo/shared";
+import { APPOINTMENT_STATUSES, CHANNELS, CONVERSATION_STATES, MESSAGE_STATUSES } from "@repo/shared";
 import { sql } from "drizzle-orm";
 import { index, integer, jsonb, pgTable, real, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { createdAt, pk, tenantPolicies, tstz, updatedAt } from "./_helpers";
@@ -26,7 +21,9 @@ export const leads = pgTable(
     phone: text("phone_e164"),
     email: text("email"),
     timezone: text("timezone"),
-    tzConfidence: text("tz_confidence", { enum: ["confirmed", "inferred", "default"] }).notNull().default("default"),
+    tzConfidence: text("tz_confidence", { enum: ["confirmed", "inferred", "default"] })
+      .notNull()
+      .default("default"),
     fields: jsonb("fields").$type<Record<string, unknown>>().notNull().default({}),
     stage: text("stage", { enum: CONVERSATION_STATES }).notNull().default("NEW"),
     crmContactId: text("crm_contact_id"),
@@ -35,8 +32,12 @@ export const leads = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
-    uniqueIndex("leads_org_phone_uq").on(t.organizationId, t.phone).where(sql`${t.phone} is not null`),
-    uniqueIndex("leads_org_email_uq").on(t.organizationId, sql`lower(${t.email})`).where(sql`${t.email} is not null`),
+    uniqueIndex("leads_org_phone_uq")
+      .on(t.organizationId, t.phone)
+      .where(sql`${t.phone} is not null`),
+    uniqueIndex("leads_org_email_uq")
+      .on(t.organizationId, sql`lower(${t.email})`)
+      .where(sql`${t.email} is not null`),
     index("leads_org_stage_idx").on(t.organizationId, t.stage),
     index("leads_org_created_idx").on(t.organizationId, t.createdAt),
     ...tenantPolicies(t.organizationId, "leads"),
@@ -63,7 +64,9 @@ export const conversations = pgTable(
     state: text("state", { enum: CONVERSATION_STATES }).notNull().default("NEW"),
     /** State to return to when staff hands a HANDOFF conversation back to the AI. */
     stateBeforeHandoff: text("state_before_handoff", { enum: CONVERSATION_STATES }),
-    control: text("control", { enum: ["ai", "human"] }).notNull().default("ai"),
+    control: text("control", { enum: ["ai", "human"] })
+      .notNull()
+      .default("ai"),
     /** Optimistic lock: incremented on every committed agent run or staff action. */
     version: integer("version").notNull().default(0),
     offeredSlots: jsonb("offered_slots").$type<OfferedSlot[]>().notNull().default([]),
@@ -103,7 +106,9 @@ export const messages = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
-    uniqueIndex("messages_channel_provider_uq").on(t.channel, t.providerId).where(sql`${t.providerId} is not null`),
+    uniqueIndex("messages_channel_provider_uq")
+      .on(t.channel, t.providerId)
+      .where(sql`${t.providerId} is not null`),
     index("messages_conversation_created_idx").on(t.conversationId, t.createdAt),
     index("messages_unprocessed_idx")
       .on(t.conversationId)
@@ -137,7 +142,10 @@ export const agentRuns = pgTable(
       enum: ["replied", "handoff", "guardrail_blocked", "error", "skipped", "opted_out"],
     }),
     output: jsonb("output").$type<Record<string, unknown>>(),
-    guardrailResults: jsonb("guardrail_results").$type<Array<Record<string, unknown>>>().notNull().default([]),
+    guardrailResults: jsonb("guardrail_results")
+      .$type<Array<Record<string, unknown>>>()
+      .notNull()
+      .default([]),
     error: text("error"),
     traceId: text("trace_id"),
     createdAt: createdAt(),
@@ -166,7 +174,10 @@ export const toolCalls = pgTable(
     latencyMs: integer("latency_ms"),
     createdAt: createdAt(),
   },
-  (t) => [index("tool_calls_run_idx").on(t.agentRunId, t.seq), ...tenantPolicies(t.organizationId, "tool_calls")],
+  (t) => [
+    index("tool_calls_run_idx").on(t.agentRunId, t.seq),
+    ...tenantPolicies(t.organizationId, "tool_calls"),
+  ],
 );
 
 export const handoffs = pgTable(
@@ -178,7 +189,17 @@ export const handoffs = pgTable(
       .notNull()
       .references(() => conversations.id, { onDelete: "cascade" }),
     reason: text("reason", {
-      enum: ["requested_human", "anger", "legal", "medical", "low_confidence", "unanswerable", "budget", "error", "staff_takeover"],
+      enum: [
+        "requested_human",
+        "anger",
+        "legal",
+        "medical",
+        "low_confidence",
+        "unanswerable",
+        "budget",
+        "error",
+        "staff_takeover",
+      ],
     }).notNull(),
     detail: text("detail"),
     assignedUserId: uuid("assigned_user_id").references(() => users.id, { onDelete: "set null" }),
@@ -186,7 +207,9 @@ export const handoffs = pgTable(
     createdAt: createdAt(),
   },
   (t) => [
-    index("handoffs_org_open_idx").on(t.organizationId).where(sql`${t.resolvedAt} is null`),
+    index("handoffs_org_open_idx")
+      .on(t.organizationId)
+      .where(sql`${t.resolvedAt} is null`),
     ...tenantPolicies(t.organizationId, "handoffs"),
   ],
 );
@@ -207,7 +230,10 @@ export const consentRecords = pgTable(
     evidence: text("evidence"),
     at: tstz("at").notNull().defaultNow(),
   },
-  (t) => [index("consent_lead_idx").on(t.leadId, t.at), ...tenantPolicies(t.organizationId, "consent_records")],
+  (t) => [
+    index("consent_lead_idx").on(t.leadId, t.at),
+    ...tenantPolicies(t.organizationId, "consent_records"),
+  ],
 );
 
 export const appointments = pgTable(
@@ -250,7 +276,9 @@ export const scheduledJobs = pgTable(
     organizationId: orgFk(),
     conversationId: uuid("conversation_id").references(() => conversations.id, { onDelete: "cascade" }),
     appointmentId: uuid("appointment_id").references(() => appointments.id, { onDelete: "cascade" }),
-    kind: text("kind", { enum: ["follow_up", "reminder_24h", "reminder_1h", "quiet_hours_release"] }).notNull(),
+    kind: text("kind", {
+      enum: ["follow_up", "reminder_24h", "reminder_1h", "quiet_hours_release"],
+    }).notNull(),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
     runAt: tstz("run_at").notNull(),
     status: text("status", { enum: ["scheduled", "enqueued", "done", "cancelled", "failed"] })
@@ -262,7 +290,9 @@ export const scheduledJobs = pgTable(
   },
   (t) => [
     uniqueIndex("scheduled_jobs_dedupe_uq").on(t.dedupeKey),
-    index("scheduled_jobs_due_idx").on(t.runAt).where(sql`${t.status} = 'scheduled'`),
+    index("scheduled_jobs_due_idx")
+      .on(t.runAt)
+      .where(sql`${t.status} = 'scheduled'`),
     ...tenantPolicies(t.organizationId, "scheduled_jobs"),
   ],
 );

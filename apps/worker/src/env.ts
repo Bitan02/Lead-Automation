@@ -13,4 +13,5 @@ export const workerEnvSchema = baseEnv
   });
 
 export type WorkerEnv = z.infer<typeof workerEnvSchema>;
-export const loadWorkerEnv = (source: NodeJS.ProcessEnv = process.env): WorkerEnv => loadEnv(workerEnvSchema, source);
+export const loadWorkerEnv = (source: NodeJS.ProcessEnv = process.env): WorkerEnv =>
+  loadEnv(workerEnvSchema, source);

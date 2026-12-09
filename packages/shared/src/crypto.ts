@@ -27,7 +27,10 @@ export interface KeyRing {
 
 export function parseKeyRing(spec: string, activeVersion: number): KeyRing {
   const keys = new Map<number, Buffer>();
-  for (const part of spec.split(",").map((s) => s.trim()).filter(Boolean)) {
+  for (const part of spec
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)) {
     const idx = part.indexOf(":");
     if (idx < 1) throw new Error("ENCRYPTION_KEYS entries must look like `version:base64key`");
     const version = Number(part.slice(0, idx));
@@ -36,7 +39,8 @@ export function parseKeyRing(spec: string, activeVersion: number): KeyRing {
     if (key.length !== KEY_LEN) throw new Error(`Encryption key v${version} must be ${KEY_LEN} bytes`);
     keys.set(version, key);
   }
-  if (!keys.has(activeVersion)) throw new Error(`Active encryption key v${activeVersion} not in ENCRYPTION_KEYS`);
+  if (!keys.has(activeVersion))
+    throw new Error(`Active encryption key v${activeVersion} not in ENCRYPTION_KEYS`);
   return { activeVersion, keys };
 }
 
@@ -97,7 +101,11 @@ export function rewrapSecret(ring: KeyRing, secret: EncryptedSecret, context: st
   const aad = Buffer.from(context, "utf8");
   const dek = open(oldKek, secret.wrappedDek, aad);
   try {
-    return { ...secret, wrappedDek: seal(ring.keys.get(ring.activeVersion)!, dek, aad), keyVersion: ring.activeVersion };
+    return {
+      ...secret,
+      wrappedDek: seal(ring.keys.get(ring.activeVersion)!, dek, aad),
+      keyVersion: ring.activeVersion,
+    };
   } finally {
     dek.fill(0);
   }

@@ -16,7 +16,9 @@ export default function SelectOrgPage() {
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
         {isPending && <p className="text-sm text-muted-foreground">Loading…</p>}
-        {orgs?.length === 0 && <p className="text-sm text-muted-foreground">You are not a member of any organization yet.</p>}
+        {orgs?.length === 0 && (
+          <p className="text-sm text-muted-foreground">You are not a member of any organization yet.</p>
+        )}
         {orgs?.map((o) => (
           <Button
             key={o.id}

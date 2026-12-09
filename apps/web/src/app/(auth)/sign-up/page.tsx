@@ -10,7 +10,11 @@ import { Label } from "@/components/ui/label";
 import { authClient } from "@/lib/auth-client";
 
 function slugify(s: string) {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 48);
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "")
+    .slice(0, 48);
 }
 
 export default function SignUpPage() {
@@ -18,14 +22,19 @@ export default function SignUpPage() {
   const [form, setForm] = useState({ name: "", business: "", email: "", password: "" });
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [k]: e.target.value });
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setForm({ ...form, [k]: e.target.value });
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setPending(true);
     setError(null);
     try {
-      const signUp = await authClient.signUp.email({ name: form.name, email: form.email, password: form.password });
+      const signUp = await authClient.signUp.email({
+        name: form.name,
+        email: form.email,
+        password: form.password,
+      });
       if (signUp.error) throw new Error(signUp.error.message ?? "Sign-up failed");
       // A short random suffix keeps slugs unique without asking the user to pick one.
       const slug = `${slugify(form.business) || "org"}-${Math.random().toString(36).slice(2, 6)}`;
@@ -54,11 +63,24 @@ export default function SignUpPage() {
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="business">Business name</Label>
-            <Input id="business" autoComplete="organization" required value={form.business} onChange={set("business")} />
+            <Input
+              id="business"
+              autoComplete="organization"
+              required
+              value={form.business}
+              onChange={set("business")}
+            />
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="email">Work email</Label>
-            <Input id="email" type="email" autoComplete="email" required value={form.email} onChange={set("email")} />
+            <Input
+              id="email"
+              type="email"
+              autoComplete="email"
+              required
+              value={form.email}
+              onChange={set("email")}
+            />
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="password">Password</Label>

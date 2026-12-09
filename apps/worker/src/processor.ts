@@ -16,7 +16,12 @@ export function wrapProcessor<T, R>(queue: string, logger: Logger, handler: Hand
     runWithContext({ jobId: `${queue}:${job.id}`, orgId: job.data.orgId }, () =>
       withSpan(
         `job ${queue}`,
-        { "job.queue": queue, "job.id": job.id, "job.attempt": job.attemptsMade + 1, "org.id": job.data.orgId },
+        {
+          "job.queue": queue,
+          "job.id": job.id,
+          "job.attempt": job.attemptsMade + 1,
+          "org.id": job.data.orgId,
+        },
         async () => {
           const started = Date.now();
           try {
@@ -26,7 +31,12 @@ export function wrapProcessor<T, R>(queue: string, logger: Logger, handler: Hand
           } catch (err) {
             const fatal = err instanceof FatalError;
             logger.warn(
-              { queue, attempt: job.attemptsMade + 1, fatal, err: { name: (err as Error).name, message: (err as Error).message } },
+              {
+                queue,
+                attempt: job.attemptsMade + 1,
+                fatal,
+                err: { name: (err as Error).name, message: (err as Error).message },
+              },
               fatal ? "job failed permanently" : "job failed, will retry",
             );
             if (fatal) throw new UnrecoverableError((err as Error).message);

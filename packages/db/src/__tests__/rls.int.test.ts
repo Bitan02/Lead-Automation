@@ -58,7 +58,12 @@ describe("schema guard", () => {
         where n.nspname = 'public' and c.relkind = 'r'`),
     );
     const problems = rows
-      .filter((r) => !r.rls || !r.roles?.includes("app_system") || (!["sessions", "accounts", "verifications"].includes(r.table) && !r.roles?.includes("app_user")))
+      .filter(
+        (r) =>
+          !r.rls ||
+          !r.roles?.includes("app_system") ||
+          (!["sessions", "accounts", "verifications"].includes(r.table) && !r.roles?.includes("app_user")),
+      )
       .map((r) => r.table);
     expect(problems).toEqual([]);
   });
@@ -69,7 +74,9 @@ describe("tenant isolation (app_user)", () => {
     const empty: string[] = [];
     for (const table of tenantTables) {
       const [row] = await db.withSystem((tx) =>
-        tx.execute<{ n: number }>(sql`select count(*)::int as n from ${sql.identifier(table)} where organization_id = ${B.orgId}`),
+        tx.execute<{ n: number }>(
+          sql`select count(*)::int as n from ${sql.identifier(table)} where organization_id = ${B.orgId}`,
+        ),
       );
       if (!row || row.n === 0) empty.push(table);
     }
@@ -99,25 +106,48 @@ describe("tenant isolation (app_user)", () => {
 
   it("looking up a B row by id from A returns nothing", async () => {
     const rows = await db.withTenant(A.orgId, (tx) =>
-      tx.select().from(schema.leads).where(sql`${schema.leads.id} = ${B.leadId}`),
+      tx
+        .select()
+        .from(schema.leads)
+        .where(sql`${schema.leads.id} = ${B.leadId}`),
     );
     expect(rows).toEqual([]);
   });
 
   it("A cannot insert a row into B", async () => {
-    expect(await pgFailure(db.withTenant(A.orgId, (tx) => tx.insert(schema.leads).values({ organizationId: B.orgId, name: "sneaky" })),)).toMatch(/row-level security/);
+    expect(
+      await pgFailure(
+        db.withTenant(A.orgId, (tx) =>
+          tx.insert(schema.leads).values({ organizationId: B.orgId, name: "sneaky" }),
+        ),
+      ),
+    ).toMatch(/row-level security/);
   });
 
   it("A cannot move its row into B, nor update or delete B rows", async () => {
-    expect(await pgFailure(db.withTenant(A.orgId, (tx) =>
-        tx.update(schema.leads).set({ organizationId: B.orgId }).where(sql`${schema.leads.id} = ${A.leadId}`),
-      ),)).toMatch(/row-level security/);
+    expect(
+      await pgFailure(
+        db.withTenant(A.orgId, (tx) =>
+          tx
+            .update(schema.leads)
+            .set({ organizationId: B.orgId })
+            .where(sql`${schema.leads.id} = ${A.leadId}`),
+        ),
+      ),
+    ).toMatch(/row-level security/);
 
     const updated = await db.withTenant(A.orgId, (tx) =>
-      tx.update(schema.leads).set({ name: "hacked" }).where(sql`${schema.leads.id} = ${B.leadId}`).returning(),
+      tx
+        .update(schema.leads)
+        .set({ name: "hacked" })
+        .where(sql`${schema.leads.id} = ${B.leadId}`)
+        .returning(),
     );
     const deleted = await db.withTenant(A.orgId, (tx) =>
-      tx.delete(schema.leads).where(sql`${schema.leads.id} = ${B.leadId}`).returning(),
+      tx
+        .delete(schema.leads)
+        .where(sql`${schema.leads.id} = ${B.leadId}`)
+        .returning(),
     );
     expect(updated).toEqual([]);
     expect(deleted).toEqual([]);
@@ -158,16 +188,26 @@ describe("tenant isolation (app_user)", () => {
 
 describe("least privilege", () => {
   it("app_user cannot read sessions or accounts", async () => {
-    expect(await pgFailure(db.withTenant(A.orgId, (tx) => tx.select().from(schema.accounts)))).toMatch(/permission denied/);
-    expect(await pgFailure(db.withTenant(A.orgId, (tx) => tx.select().from(schema.sessions)))).toMatch(/permission denied/);
+    expect(await pgFailure(db.withTenant(A.orgId, (tx) => tx.select().from(schema.accounts)))).toMatch(
+      /permission denied/,
+    );
+    expect(await pgFailure(db.withTenant(A.orgId, (tx) => tx.select().from(schema.sessions)))).toMatch(
+      /permission denied/,
+    );
   });
 
   it("the audit log is append-only for app_user", async () => {
     await db.withTenant(A.orgId, (tx) =>
-      tx.insert(schema.auditLog).values({ organizationId: A.orgId, action: "lead.viewed", targetType: "lead" }),
+      tx
+        .insert(schema.auditLog)
+        .values({ organizationId: A.orgId, action: "lead.viewed", targetType: "lead" }),
     );
-    expect(await pgFailure(db.withTenant(A.orgId, (tx) => tx.update(schema.auditLog).set({ action: "x" })),)).toMatch(/permission denied/);
-    expect(await pgFailure(db.withTenant(A.orgId, (tx) => tx.delete(schema.auditLog)))).toMatch(/permission denied/);
+    expect(
+      await pgFailure(db.withTenant(A.orgId, (tx) => tx.update(schema.auditLog).set({ action: "x" }))),
+    ).toMatch(/permission denied/);
+    expect(await pgFailure(db.withTenant(A.orgId, (tx) => tx.delete(schema.auditLog)))).toMatch(
+      /permission denied/,
+    );
   });
 });
 
@@ -204,6 +244,12 @@ describe("booking safety", () => {
       idempotencyKey: "same-key",
     };
     await db.withTenant(A.orgId, (tx) => tx.insert(schema.appointments).values(values));
-    expect(await pgFailure(db.withTenant(A.orgId, (tx) => tx.insert(schema.appointments).values({ ...values, calendarKey: "mock:idem2" })),)).toMatch(/appointments_idempotency_uq/);
+    expect(
+      await pgFailure(
+        db.withTenant(A.orgId, (tx) =>
+          tx.insert(schema.appointments).values({ ...values, calendarKey: "mock:idem2" }),
+        ),
+      ),
+    ).toMatch(/appointments_idempotency_uq/);
   });
 });

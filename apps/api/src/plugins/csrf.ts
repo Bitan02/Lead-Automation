@@ -9,14 +9,19 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
  * cross-site form posts and fetches. Webhook routes (no cookies, signature-verified) are exempt.
  * Better Auth applies its own origin check to /api/auth/*.
  */
-export function registerCsrf(app: FastifyInstance, opts: { allowedOrigins: string[]; exemptPrefixes: string[] }) {
+export function registerCsrf(
+  app: FastifyInstance,
+  opts: { allowedOrigins: string[]; exemptPrefixes: string[] },
+) {
   const allowed = new Set(opts.allowedOrigins.map((o) => new URL(o).origin));
   app.addHook("onRequest", async (req, reply) => {
     if (SAFE_METHODS.has(req.method)) return;
     if (opts.exemptPrefixes.some((p) => req.url.startsWith(p))) return;
     const origin = req.headers.origin ?? (req.headers.referer ? safeOrigin(req.headers.referer) : undefined);
     if (!origin || !allowed.has(origin)) {
-      return reply.status(403).send({ error: { code: "csrf_rejected", message: "Cross-site request rejected" } });
+      return reply
+        .status(403)
+        .send({ error: { code: "csrf_rejected", message: "Cross-site request rejected" } });
     }
   });
 }
