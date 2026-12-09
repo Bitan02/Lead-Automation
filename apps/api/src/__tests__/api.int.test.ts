@@ -3,6 +3,8 @@ import { createAuth, type AuthEmail } from "@repo/auth/server";
 import { createDatabase, eq, schema, type Database } from "@repo/db";
 import { startTestDatabase, withMigrator, type TestDatabase } from "@repo/db/testing";
 import { createLogger } from "@repo/shared/logger";
+import { QUEUES } from "@repo/queue";
+import { UnrecoverableError, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildServer, type App } from "../server";
@@ -394,5 +396,82 @@ describe("conversations and staff replies", () => {
       403,
     );
     expect((await viewer.req("POST", `/v1/conversations/${convId}/release`)).status).toBe(403);
+  });
+
+  it("dead letters: tenant sees only its own, and replay revives the message", async () => {
+    const [ob] = await withMigrator(tdb.migratorUrl, (m) =>
+      m.select().from(schema.outbox).where(eq(schema.outbox.organizationId, A.orgId)),
+    );
+    const messageId = (ob!.payload as { messageId: string }).messageId;
+    await withMigrator(tdb.migratorUrl, async (m) => {
+      await m
+        .update(schema.outbox)
+        .set({ status: "dead", lastError: "rejected" })
+        .where(eq(schema.outbox.id, ob!.id));
+      await m
+        .update(schema.messages)
+        .set({ status: "failed", errorCode: "rejected" })
+        .where(eq(schema.messages.id, messageId));
+    });
+    // Produce a genuinely failed job.
+    await pipeline.producer.dispatch(A.orgId, ob!.id);
+    const failing = new Worker(
+      QUEUES.dispatch,
+      async () => {
+        throw new UnrecoverableError("provider rejected the number");
+      },
+      { connection: new Redis(redisC.getConnectionUrl(), { maxRetriesPerRequest: null }) },
+    );
+    const job = await pipeline.producer.queue(QUEUES.dispatch).getJob(ob!.id);
+    for (let i = 0; i < 100 && !(await job!.isFailed()); i++) await new Promise((r) => setTimeout(r, 50));
+    await failing.close();
+
+    const list = (await A.client.req("GET", "/v1/admin/dead-letters")).json();
+    expect(list.items).toEqual([
+      expect.objectContaining({
+        queue: "dispatch",
+        jobId: ob!.id,
+        failedReason: "provider rejected the number",
+      }),
+    ]);
+    expect((await B.client.req("GET", "/v1/admin/dead-letters")).json().items).toEqual([]);
+    expect((await B.client.req("POST", `/v1/admin/dead-letters/dispatch/${ob!.id}/replay`)).status).toBe(404);
+
+    expect((await A.client.req("POST", `/v1/admin/dead-letters/dispatch/${ob!.id}/replay`)).status).toBe(202);
+    expect(await job!.isFailed()).toBe(false);
+    const [after] = await withMigrator(tdb.migratorUrl, (m) =>
+      m.select().from(schema.messages).where(eq(schema.messages.id, messageId)),
+    );
+    expect(after).toMatchObject({ status: "queued", errorCode: null });
+    expect((await A.client.req("POST", `/v1/admin/dead-letters/dispatch/${ob!.id}/replay`)).status).toBe(409);
+  });
+
+  it("webhook log is tenant-scoped and events can be replayed", async () => {
+    const [ev] = await withMigrator(tdb.migratorUrl, (m) =>
+      m
+        .insert(schema.webhookEvents)
+        .values({
+          organizationId: A.orgId,
+          provider: "mock",
+          providerEventId: "replay-me",
+          eventType: "inbound",
+          payload: {},
+          status: "failed",
+          error: "boom",
+        })
+        .returning(),
+    );
+    const list = (await A.client.req("GET", "/v1/admin/webhook-events?status=failed")).json();
+    expect(list.items.map((e: { id: string }) => e.id)).toContain(ev!.id);
+    expect((await B.client.req("GET", "/v1/admin/webhook-events")).json().items).toEqual([]);
+    expect((await B.client.req("POST", `/v1/admin/webhook-events/${ev!.id}/replay`)).status).toBe(404);
+
+    expect((await A.client.req("POST", `/v1/admin/webhook-events/${ev!.id}/replay`)).status).toBe(202);
+    const [row] = await withMigrator(tdb.migratorUrl, (m) =>
+      m.select().from(schema.webhookEvents).where(eq(schema.webhookEvents.id, ev!.id)),
+    );
+    expect(row).toMatchObject({ status: "received", error: null });
+    const jobs = await pipeline.producer.queue(QUEUES.ingest).getJobs(["waiting"]);
+    expect(jobs.some((j) => j.id?.startsWith(`replay-${ev!.id}-`))).toBe(true);
   });
 });

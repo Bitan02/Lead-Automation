@@ -279,14 +279,12 @@ export const conversationRoutes =
           const conv = await lockConversation(tx, req.params.id);
           if (conv.control !== "human") {
             await setControl(tx, conv.id!, "human", "HANDOFF", conv.state);
-            await tx
-              .insert(s.handoffs)
-              .values({
-                organizationId: t.orgId,
-                conversationId: conv.id!,
-                reason: "staff_takeover",
-                assignedUserId: t.userId,
-              });
+            await tx.insert(s.handoffs).values({
+              organizationId: t.orgId,
+              conversationId: conv.id!,
+              reason: "staff_takeover",
+              assignedUserId: t.userId,
+            });
             await audit(tx, t, req.ip, "conversation.takeover", conv.id!);
           }
           return toConversation(await lockConversation(tx, req.params.id));
