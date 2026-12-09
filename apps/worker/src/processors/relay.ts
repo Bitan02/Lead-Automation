@@ -21,6 +21,8 @@ const STALE_WEBHOOK_MS = 60_000;
  * it) and enqueues dispatch jobs with jobId = outbox id. Enqueue happens before the claim commits:
  * a crash in between leaves the row pending and the retry enqueues the same job id again (no-op).
  */
+const DISPATCHED_KINDS = new Set(["send_message", "notify_staff", "crm_upsert"]);
+
 export async function relayOnce(deps: RelayDeps): Promise<number> {
   return deps.db.withSystem(async (tx) => {
     const rows = await tx
@@ -31,8 +33,8 @@ export async function relayOnce(deps: RelayDeps): Promise<number> {
       .limit(BATCH)
       .for("update", { skipLocked: true });
     if (rows.length === 0) return 0;
-    // Messages and staff alerts go to dispatch (which picks the processor by kind).
-    const routable = rows.filter((r) => r.kind === "send_message" || r.kind === "notify_staff");
+    // Messages, staff alerts and CRM syncs go to dispatch (which picks the processor by kind).
+    const routable = rows.filter((r) => DISPATCHED_KINDS.has(r.kind));
     for (const r of routable) await deps.producer.dispatch(r.organizationId, r.id);
     const ids = routable.map((r) => r.id);
     if (ids.length) {

@@ -719,3 +719,128 @@ describe("calendar integrations: Cal.com", () => {
     }
   });
 });
+
+describe("CRM integration: HubSpot", () => {
+  let A: Awaited<ReturnType<typeof signUpWithOrg>>;
+  const calls: string[] = [];
+  let propertyExists = false;
+
+  beforeAll(async () => {
+    A = await signUpWithOrg("Hub Co", "hub-co");
+  });
+
+  const hubspot = () => (url: string, body: string) => {
+    const u = new URL(url);
+    if (u.host !== "api.hubapi.com") return new Response("{}", { status: 404 });
+    calls.push(`${u.pathname}${body ? " " + body : ""}`);
+    if (u.pathname === "/account-info/2026-09/details")
+      return Response.json({ portalId: 4242, timeZone: "US/Central" });
+    if (u.pathname === "/crm/pipelines/2026-09/deals")
+      return Response.json({
+        results: [
+          {
+            id: "default",
+            label: "Sales Pipeline",
+            stages: [
+              {
+                id: "appointmentscheduled",
+                label: "Appointment scheduled",
+                displayOrder: 0,
+                metadata: { isClosed: "false" },
+              },
+              {
+                id: "qualifiedtobuy",
+                label: "Qualified to buy",
+                displayOrder: 1,
+                metadata: { isClosed: "false" },
+              },
+              {
+                id: "closedlost",
+                label: "Closed lost",
+                displayOrder: 6,
+                metadata: { isClosed: "true", probability: "0" },
+              },
+            ],
+          },
+        ],
+      });
+    if (u.pathname === "/crm/owners/2026-09")
+      return Response.json({
+        results: [
+          { id: "1", email: "someone@else.test" },
+          { id: "2", email: A.email },
+        ],
+      });
+    if (u.pathname === "/crm/properties/2026-09/contacts/lead_automation_id")
+      return propertyExists
+        ? Response.json({ name: "lead_automation_id" })
+        : Response.json({}, { status: 404 });
+    if (u.pathname === "/crm/properties/2026-09/contacts") {
+      propertyExists = true;
+      return Response.json({ name: "lead_automation_id" }, { status: 201 });
+    }
+    return new Response("{}", { status: 404 });
+  };
+
+  it("connects: validates the key, maps the default pipeline, picks the connecting user as owner", async () => {
+    const prev = fakeGoogle.handler;
+    fakeGoogle.handler = hubspot();
+    try {
+      const r = await A.client.req("POST", "/v1/integrations/hubspot", {
+        serviceKey: "pat-na1-good-key-000",
+      });
+      expect(r.status).toBe(200);
+      expect(r.json()).toMatchObject({
+        kind: "crm",
+        provider: "hubspot",
+        status: "connected",
+        portalId: 4242,
+        pipelineId: "default",
+      });
+      expect(JSON.stringify(r.json())).not.toContain("pat-na1");
+      const [row] = await withMigrator(tdb.migratorUrl, (tx) =>
+        tx
+          .select()
+          .from(schema.integrations)
+          .where(eq(schema.integrations.id, r.json().id as string)),
+      );
+      expect(row!.config).toMatchObject({
+        ownerId: "2",
+        stageIds: { qualified: "qualifiedtobuy", booked: "appointmentscheduled", lost: "closedlost" },
+      });
+      expect(calls.filter((c) => c.startsWith("/crm/properties/2026-09/contacts "))).toHaveLength(1);
+
+      // Reconnecting reuses the row and doesn't recreate the property.
+      const again = await A.client.req("POST", "/v1/integrations/hubspot", {
+        serviceKey: "pat-na1-good-key-001",
+      });
+      expect(again.json().id).toBe(r.json().id);
+      expect(calls.filter((c) => c.startsWith("/crm/properties/2026-09/contacts "))).toHaveLength(1);
+    } finally {
+      fakeGoogle.handler = prev;
+    }
+  });
+
+  it("a rejected key or missing scope is a clear 422", async () => {
+    const prev = fakeGoogle.handler;
+    try {
+      fakeGoogle.handler = () => Response.json({ message: "bad" }, { status: 401 });
+      const r = await A.client.req("POST", "/v1/integrations/hubspot", { serviceKey: "pat-na1-bad-key-000" });
+      expect(r.status).toBe(422);
+      expect(r.json().error.code).toBe("invalid_service_key");
+
+      fakeGoogle.handler = (url, body) =>
+        new URL(url).pathname.startsWith("/crm/owners")
+          ? Response.json({ message: "This app hasn't been granted all required scopes" }, { status: 403 })
+          : hubspot()(url, body);
+      const s2 = await A.client.req("POST", "/v1/integrations/hubspot", {
+        serviceKey: "pat-na1-no-scope-00",
+      });
+      expect(s2.status).toBe(422);
+      expect(s2.json().error.code).toBe("missing_scope");
+      expect(s2.json().error.message).toContain("crm.objects.owners.read");
+    } finally {
+      fakeGoogle.handler = prev;
+    }
+  });
+});

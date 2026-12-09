@@ -2,6 +2,7 @@ import {
   and,
   eq,
   cancelFollowUps,
+  queueCrmSync,
   inArray,
   openHandoff,
   queueOutboundMessage,
@@ -447,6 +448,7 @@ async function upsertLead(
       .onConflictDoNothing();
     lead = await find();
     if (!lead) throw new RetryableError("lead upsert raced; retrying");
+    await queueCrmSync(tx, { organizationId: orgId, leadId: lead.id, key: `lead:${lead.id}:new` });
     return lead;
   }
 

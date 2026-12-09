@@ -118,6 +118,38 @@ export async function queueOutboxJob(
   return { outboxId: row?.id ?? null };
 }
 
+/** What changed; the CRM worker reads current state, so one row may carry several updates. */
+export interface CrmSyncPayload {
+  [key: string]: unknown;
+  leadId?: string;
+  appointmentId?: string;
+  handoffId?: string;
+}
+
+/**
+ * Queues a CRM sync (outbox kind crm_upsert) if the tenant has a connected CRM. `key` dedupes:
+ * the same change queued twice syncs once.
+ */
+export async function queueCrmSync(
+  tx: TenantTx,
+  a: { organizationId: string; key: string } & CrmSyncPayload,
+): Promise<boolean> {
+  const [crm] = await tx
+    .select({ id: s.integrations.id })
+    .from(s.integrations)
+    .where(and(eq(s.integrations.kind, "crm"), eq(s.integrations.status, "connected")))
+    .limit(1);
+  if (!crm) return false;
+  const { organizationId, key, ...payload } = a;
+  const r = await queueOutboxJob(tx, {
+    organizationId,
+    kind: "crm_upsert",
+    payload,
+    idempotencyKey: `crm:${key}`,
+  });
+  return r.outboxId !== null;
+}
+
 export type HandoffReason = (typeof s.handoffs.$inferInsert)["reason"];
 
 /**
@@ -143,6 +175,7 @@ export async function openHandoff(
       detail: a.detail,
     })
     .returning({ id: s.handoffs.id });
+  await queueCrmSync(tx, { organizationId: a.organizationId, handoffId: h!.id, key: `handoff:${h!.id}` });
   if (a.notify !== false) {
     const payload: StaffNotification = { event: "handoff", handoffId: h!.id };
     await queueOutboxJob(tx, {

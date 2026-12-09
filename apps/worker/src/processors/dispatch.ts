@@ -24,6 +24,8 @@ export interface DispatchDeps {
   adapterFor(channel: Channel): MessagingAdapter;
   /** Where providers POST delivery updates (Twilio StatusCallback). */
   statusCallbackUrl?: (channel: Channel) => string | undefined;
+  /** CRM syncs share the dispatch queue too. */
+  crmSync?: (orgId: string, outboxId: string, attempt: { isLast: boolean }) => Promise<{ status: string }>;
   /** Staff alerts share the dispatch queue. */
   notifyStaff?: (
     orgId: string,
@@ -59,11 +61,12 @@ export async function processDispatch(
   outboxId: string,
   attempt: { isLast: boolean },
 ): Promise<{ status: string; providerId?: string }> {
-  if (deps.notifyStaff) {
+  if (deps.notifyStaff || deps.crmSync) {
     const [ob] = await deps.db.withTenant(orgId, (tx) =>
       tx.select({ kind: s.outbox.kind }).from(s.outbox).where(eq(s.outbox.id, outboxId)),
     );
-    if (ob?.kind === "notify_staff") return deps.notifyStaff(orgId, outboxId, attempt);
+    if (ob?.kind === "notify_staff" && deps.notifyStaff) return deps.notifyStaff(orgId, outboxId, attempt);
+    if (ob?.kind === "crm_upsert" && deps.crmSync) return deps.crmSync(orgId, outboxId, attempt);
   }
   const prepared = await deps.db.withTenant(orgId, (tx) => prepare(deps, tx, orgId, outboxId));
   if ("done" in prepared) return { status: prepared.done };

@@ -9,6 +9,7 @@ import {
   dueFollowUp,
   FOLLOW_UP_STATES,
   markFollowUpUsed,
+  queueCrmSync,
   scheduleNextFollowUp,
   queueOutboundMessage,
   schema as s,
@@ -760,6 +761,13 @@ async function finish(
       .update(s.leads)
       .set({ stage: handoff ? "HANDOFF" : state })
       .where(eq(s.leads.id, ctx.lead.id));
+    const stageAfter = handoff ? "HANDOFF" : state;
+    if (stageAfter !== ctx.lead.stage && !input.sandbox)
+      await queueCrmSync(tx, {
+        organizationId: input.orgId,
+        leadId: ctx.lead.id,
+        key: `lead:${ctx.lead.id}:${stageAfter}`,
+      });
     await a.markProcessed(a.runId);
     if (a.followUp) await markFollowUpUsed(tx, a.followUp.jobId, a.runId);
     // Follow-ups: after an AI message in an active stage the next nudge is scheduled; anything

@@ -1,4 +1,7 @@
 import { createDatabase } from "@repo/db";
+import { integrationSecret } from "@repo/agent";
+import { parseKeyRing } from "@repo/shared/crypto";
+import { crmResolver, processCrmSync } from "./processors/crm";
 import { Producer, type AgentJob, type DispatchJob, type IngestJob, type ScheduledJob } from "@repo/queue";
 import { FatalError } from "@repo/shared";
 import { createLogger, type Logger } from "@repo/shared/logger";
@@ -63,6 +66,12 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
     sendEmail: createSmtpSender(env.SMTP_URL, env.EMAIL_FROM),
     webOrigin: env.WEB_ORIGIN,
   };
+  const keyRing = parseKeyRing(env.ENCRYPTION_KEYS, env.ENCRYPTION_ACTIVE_KEY_VERSION);
+  const crmDeps = {
+    db,
+    logger,
+    crmFor: crmResolver({ secret: (row) => integrationSecret<{ serviceKey: string }>(keyRing, row) }),
+  };
   const workers = [
     createWorker<IngestJob>(
       QUEUES.ingest,
@@ -91,6 +100,7 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
             adapterFor: messaging.adapterFor,
             statusCallbackUrl: messaging.statusCallbackUrl,
             notifyStaff: (o, id, a) => processStaffNotification(notifyDeps, o, id, a),
+            crmSync: (o, id, a) => processCrmSync(crmDeps, o, id, a),
           },
           job.data.orgId,
           data.outboxId,

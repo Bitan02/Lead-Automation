@@ -7,6 +7,12 @@ import {
   exchangeGoogleCode,
   FatalError,
   googleAuthUrl,
+  HubspotAuthError,
+  hubspotAccount,
+  hubspotDealPipelines,
+  hubspotEnsureIdProperty,
+  hubspotOwners,
+  mapStages,
   revokeGoogleToken,
   type Fetch,
   type GoogleOAuthClient,
@@ -33,6 +39,8 @@ export interface IntegrationDeps {
   publicApiUrl: string;
   /** Test hook: Cal.com API base. */
   calcomBaseUrl?: string;
+  /** Test hook: HubSpot API base. */
+  hubspotBaseUrl?: string;
 }
 
 type IntegrationRow = typeof s.integrations.$inferSelect;
@@ -60,6 +68,9 @@ const Integration = z.object({
   accountEmail: z.string().nullable(),
   calendarId: z.string().nullable(),
   eventTypeId: z.number().nullable(),
+  /** CRM: HubSpot account (portal) id and the pipeline deals go into. */
+  portalId: z.number().nullable(),
+  pipelineId: z.string().nullable(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
@@ -74,6 +85,8 @@ function view(r: typeof s.integrations.$inferSelect): z.infer<typeof Integration
     accountEmail: typeof c.accountEmail === "string" ? c.accountEmail : null,
     calendarId: typeof c.calendarId === "string" ? c.calendarId : null,
     eventTypeId: typeof c.eventTypeId === "number" ? c.eventTypeId : null,
+    portalId: typeof c.portalId === "number" ? c.portalId : null,
+    pipelineId: typeof c.pipelineId === "string" ? c.pipelineId : null,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
   };
@@ -211,6 +224,124 @@ export const integrationRoutes =
         );
         if (before.status === "connected") await release(before, req.log);
         req.log.info({ integrationId: saved.id }, "cal.com connected");
+        return view(saved);
+      },
+    );
+
+    app.post(
+      "/v1/integrations/hubspot",
+      {
+        preHandler: deps.requireTenant({ settings: ["write"] }),
+        schema: {
+          tags: ["integrations"],
+          summary: "Connect HubSpot with a service key; leads sync as contacts, deals, meetings and notes",
+          body: z.object({
+            serviceKey: z.string().min(10).max(500),
+            /** Deal pipeline; defaults to HubSpot's "default" pipeline, or the only one. */
+            pipelineId: z.string().max(100).optional(),
+            /** Owner for meetings; defaults to the HubSpot user with the connecting user's email. */
+            ownerId: z.string().max(50).optional(),
+          }),
+          response: { 200: Integration },
+        },
+      },
+      async (req) => {
+        const orgId = req.tenant!.orgId;
+        const o = { token: req.body.serviceKey, fetch: deps.fetch, baseUrl: deps.hubspotBaseUrl };
+        let account: Awaited<ReturnType<typeof hubspotAccount>>;
+        try {
+          account = await hubspotAccount(o);
+        } catch (err) {
+          if (err instanceof FatalError)
+            throw new HttpError(
+              422,
+              "invalid_service_key",
+              err instanceof HubspotAuthError ? err.message : "HubSpot rejected this service key",
+            );
+          throw err;
+        }
+        const scoped = async <T>(fn: () => Promise<T>) => {
+          try {
+            return await fn();
+          } catch (err) {
+            if (err instanceof HubspotAuthError) throw new HttpError(422, "missing_scope", err.message);
+            throw err;
+          }
+        };
+
+        const pipelines = await scoped(() => hubspotDealPipelines(o));
+        const pipeline = req.body.pipelineId
+          ? pipelines.find((p) => p.id === req.body.pipelineId)
+          : (pipelines.find((p) => p.id === "default") ??
+            (pipelines.length === 1 ? pipelines[0] : undefined));
+        if (!pipeline)
+          throw new HttpError(
+            422,
+            "choose_pipeline",
+            pipelines.length
+              ? `Choose a deal pipeline: ${pipelines.map((p) => `${p.id} (${p.label})`).join(", ")}`
+              : "This HubSpot account has no deal pipelines",
+          );
+        const stageIds = mapStages(pipeline.stages);
+        if (!stageIds)
+          throw new HttpError(
+            422,
+            "pipeline_stages",
+            "That pipeline needs at least one open and one closed-lost stage",
+          );
+
+        const owners = await scoped(() => hubspotOwners(o));
+        const [me] = await deps.db.withSystem((tx) =>
+          tx.select({ email: s.users.email }).from(s.users).where(eq(s.users.id, req.tenant!.userId)),
+        );
+        const owner = req.body.ownerId
+          ? owners.find((x) => x.id === req.body.ownerId)
+          : (owners.find((x) => x.email?.toLowerCase() === me?.email.toLowerCase()) ?? owners[0]);
+        if (req.body.ownerId && !owner)
+          throw new HttpError(422, "unknown_owner", "That owner is not on this HubSpot account");
+
+        await scoped(() => hubspotEnsureIdProperty(o));
+
+        const saved = await deps.db.withTenant(orgId, async (tx) => {
+          let [row] = await tx
+            .select()
+            .from(s.integrations)
+            .where(eq(s.integrations.kind, "crm"))
+            .orderBy(s.integrations.createdAt)
+            .limit(1);
+          if (!row)
+            [row] = await tx
+              .insert(s.integrations)
+              .values({ organizationId: orgId, kind: "crm", provider: "hubspot", status: "disconnected" })
+              .returning();
+          const enc = encryptSecret(
+            deps.keyRing,
+            JSON.stringify({ serviceKey: req.body.serviceKey }),
+            `integration:${row!.id}`,
+          );
+          const [r] = await tx
+            .update(s.integrations)
+            .set({
+              provider: "hubspot",
+              status: "connected",
+              config: {
+                portalId: account.portalId,
+                pipelineId: pipeline.id,
+                stageIds,
+                ownerId: owner?.id,
+                accountEmail: owner?.email ?? null,
+                connectedBy: req.tenant!.userId,
+              },
+              secretCiphertext: enc.ciphertext,
+              dekCiphertext: enc.wrappedDek,
+              keyVersion: enc.keyVersion,
+              updatedAt: new Date(),
+            })
+            .where(eq(s.integrations.id, row!.id))
+            .returning();
+          return r!;
+        });
+        req.log.info({ integrationId: saved.id, portalId: account.portalId }, "hubspot connected");
         return view(saved);
       },
     );

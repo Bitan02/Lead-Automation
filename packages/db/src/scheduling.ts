@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import type { TenantTx } from "./client";
+import { queueCrmSync } from "./outbound";
 import * as s from "./schema";
 
 /** Reminders closer than this to the moment they are scheduled are skipped (they'd arrive too late to help). */
@@ -29,6 +30,11 @@ export async function scheduleReminders(
       runAt: r.runAt,
       dedupeKey: `${r.kind}:${a.appointmentId}`,
     }));
+  await queueCrmSync(tx, {
+    organizationId: a.organizationId,
+    appointmentId: a.appointmentId,
+    key: `appt:${a.appointmentId}:confirmed`,
+  });
   if (rows.length === 0) return 0;
   const inserted = await tx
     .insert(s.scheduledJobs)
@@ -40,6 +46,17 @@ export async function scheduleReminders(
 
 /** Cancels pending scheduled work for an appointment (rescheduled or cancelled). */
 export async function cancelScheduledFor(tx: TenantTx, appointmentId: string): Promise<number> {
+  // Also the moment the CRM meeting changes (cancelled or rescheduled).
+  const [appt] = await tx
+    .select({ organizationId: s.appointments.organizationId, status: s.appointments.status })
+    .from(s.appointments)
+    .where(eq(s.appointments.id, appointmentId));
+  if (appt)
+    await queueCrmSync(tx, {
+      organizationId: appt.organizationId,
+      appointmentId,
+      key: `appt:${appointmentId}:${appt.status}`,
+    });
   const rows = await tx
     .update(s.scheduledJobs)
     .set({ status: "cancelled" })
