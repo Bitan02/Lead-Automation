@@ -859,7 +859,7 @@ Choices made while building the messaging pipeline, beyond what the sections abo
 - **A staff reply takes the conversation over** (control `human`, state `HANDOFF`), so the AI never
   talks over staff. Hand-back resumes the AI only if the lead wrote after the last outbound
   message.
-- **Staff actions lock the conversation row** (`SELECT ... FOR UPDATE`). The agent (Phase 3) takes
+- **Staff actions lock the conversation row** (`SELECT ... FOR UPDATE`). The agent (Phase 3) will take
   the same row lock inside its advisory-locked transaction, so the two never interleave.
 - **Dispatch re-checks guards at send time:** opt-out (keyword confirmations excepted) and staff
   takeover for AI messages. Blocked messages are marked `failed` with a reason code.
