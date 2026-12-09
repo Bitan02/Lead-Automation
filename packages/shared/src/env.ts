@@ -19,6 +19,9 @@ export const dbEnv = z.object({
   /** Connection for the app role (`app_user`, no BYPASSRLS). */
   DATABASE_URL: z.url(),
   /** Owner role: migrations and seed only. */
+  /** `app_system` role: cross-tenant scans (outbox relay, scheduler, inbound routing) and Better Auth. */
+  DATABASE_SYSTEM_URL: z.url(),
+  /** Owner role: migrations and seed only. */
   DATABASE_MIGRATOR_URL: z.url().optional(),
 });
 
