@@ -27,6 +27,8 @@ export const leads = pgTable(
     fields: jsonb("fields").$type<Record<string, unknown>>().notNull().default({}),
     stage: text("stage", { enum: CONVERSATION_STATES }).notNull().default("NEW"),
     crmContactId: text("crm_contact_id"),
+    /** The lead's deal in the CRM, once it qualifies. */
+    crmDealId: text("crm_deal_id"),
     optedOutAt: tstz("opted_out_at"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -260,6 +262,8 @@ export const appointments = pgTable(
     providerEventId: text("provider_event_id"),
     idempotencyKey: text("idempotency_key").notNull(),
     rescheduledFromId: uuid("rescheduled_from_id"),
+    /** The meeting logged in the CRM for this appointment. */
+    crmMeetingId: text("crm_meeting_id"),
     cancelReason: text("cancel_reason"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

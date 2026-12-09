@@ -14,3 +14,6 @@ export * from "./calendar/mock";
 export * from "./calendar/google";
 export * from "./calendar/calcom";
 export * from "./email/smtp";
+export * from "./crm/types";
+export * from "./crm/mock";
+export * from "./crm/hubspot";
