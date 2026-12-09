@@ -274,3 +274,125 @@ describe("rate limiting", () => {
     }
   });
 });
+
+describe("conversations and staff replies", () => {
+  let A: Awaited<ReturnType<typeof signUpWithOrg>>;
+  let B: Awaited<ReturnType<typeof signUpWithOrg>>;
+  let convId: string;
+  let optedOutConvId: string;
+
+  beforeAll(async () => {
+    A = await signUpWithOrg("Gamma Dental", "gamma-dental");
+    B = await signUpWithOrg("Delta Roofing", "delta-roofing");
+    await withMigrator(tdb.migratorUrl, async (m) => {
+      const [lead, gone] = await m
+        .insert(schema.leads)
+        .values([
+          { organizationId: A.orgId, name: "Gina", phone: "+15125550301" },
+          { organizationId: A.orgId, name: "Otto", phone: "+15125550302", optedOutAt: new Date() },
+        ])
+        .returning();
+      const [conv, conv2] = await m
+        .insert(schema.conversations)
+        .values([
+          { organizationId: A.orgId, leadId: lead!.id, channel: "sms", state: "QUALIFYING" },
+          { organizationId: A.orgId, leadId: gone!.id, channel: "sms", state: "OPTED_OUT" },
+        ])
+        .returning();
+      convId = conv!.id;
+      optedOutConvId = conv2!.id;
+      await m.insert(schema.messages).values({
+        organizationId: A.orgId,
+        conversationId: convId,
+        direction: "in",
+        channel: "sms",
+        author: "lead",
+        body: "Do you take my insurance?",
+        providerId: "SM-gina-1",
+        status: "received",
+      });
+    });
+  });
+
+  it("lists and reads conversations within the tenant only", async () => {
+    const list = await A.client.req("GET", "/v1/conversations");
+    expect(list.status).toBe(200);
+    expect(list.json().items.map((c: { id: string }) => c.id)).toContain(convId);
+    const one = await A.client.req("GET", `/v1/conversations/${convId}`);
+    expect(one.json()).toMatchObject({
+      lead: { name: "Gina" },
+      messages: [{ body: "Do you take my insurance?" }],
+    });
+
+    expect((await B.client.req("GET", "/v1/conversations")).json().items).toEqual([]);
+    expect((await B.client.req("GET", `/v1/conversations/${convId}`)).status).toBe(404);
+    expect((await B.client.req("POST", `/v1/conversations/${convId}/messages`, { body: "hi" })).status).toBe(
+      404,
+    );
+  });
+
+  it("a staff reply goes through the outbox, takes over from the AI, and is audited", async () => {
+    const res = await A.client.req(
+      "POST",
+      `/v1/conversations/${convId}/messages`,
+      { body: "Yes, we do!" },
+      { "idempotency-key": "reply-1" },
+    );
+    expect(res.status).toBe(202);
+    const again = await A.client.req(
+      "POST",
+      `/v1/conversations/${convId}/messages`,
+      { body: "Yes, we do!" },
+      { "idempotency-key": "reply-1" },
+    );
+    expect(again.json()).toEqual({ messageId: res.json().messageId, duplicate: true });
+
+    const conv = (await A.client.req("GET", `/v1/conversations/${convId}`)).json();
+    expect(conv).toMatchObject({ control: "human", state: "HANDOFF" });
+    expect(conv.messages.at(-1)).toMatchObject({ author: "human", status: "queued", body: "Yes, we do!" });
+
+    const rows = await withMigrator(tdb.migratorUrl, (m) =>
+      m.select().from(schema.outbox).where(eq(schema.outbox.organizationId, A.orgId)),
+    );
+    expect(rows).toHaveLength(1);
+    const audit = await withMigrator(tdb.migratorUrl, (m) =>
+      m.select().from(schema.auditLog).where(eq(schema.auditLog.targetId, convId)),
+    );
+    expect(audit.map((a) => a.action).sort()).toEqual(["conversation.replied", "conversation.takeover"]);
+  });
+
+  it("release hands back to the AI in the state it was in", async () => {
+    const res = await A.client.req("POST", `/v1/conversations/${convId}/release`);
+    expect(res.json()).toMatchObject({ control: "ai", state: "QUALIFYING" });
+    const t = await A.client.req("POST", `/v1/conversations/${convId}/takeover`);
+    expect(t.json()).toMatchObject({ control: "human", state: "HANDOFF" });
+  });
+
+  it("refuses to message an opted-out lead", async () => {
+    const res = await A.client.req("POST", `/v1/conversations/${optedOutConvId}/messages`, {
+      body: "hello?",
+    });
+    expect(res.status).toBe(409);
+    expect(res.json().error.code).toBe("opted_out");
+  });
+
+  it("agent_viewer can read but not reply or take over", async () => {
+    const viewer = new Client(app);
+    const signup = await viewer.req("POST", "/api/auth/sign-up/email", {
+      name: "Vic Viewer",
+      email: "viewer2@example.test",
+      password: "correct-horse-battery",
+    });
+    await withMigrator(tdb.migratorUrl, (m) =>
+      m
+        .insert(schema.memberships)
+        .values({ organizationId: A.orgId, userId: signup.json().user.id, role: "agent_viewer" }),
+    );
+    await viewer.req("POST", "/api/auth/organization/set-active", { organizationId: A.orgId });
+    expect((await viewer.req("GET", `/v1/conversations/${convId}`)).status).toBe(200);
+    expect((await viewer.req("POST", `/v1/conversations/${convId}/messages`, { body: "x" })).status).toBe(
+      403,
+    );
+    expect((await viewer.req("POST", `/v1/conversations/${convId}/release`)).status).toBe(403);
+  });
+});

@@ -19,6 +19,7 @@ import type { Redis } from "ioredis";
 import { registerCsrf } from "./plugins/csrf";
 import { registerErrorHandler } from "./plugins/errors";
 import { createTenantGuard } from "./plugins/tenant";
+import { conversationRoutes } from "./routes/conversations";
 import { healthRoutes } from "./routes/health";
 import { leadRoutes } from "./routes/leads";
 import { meRoutes } from "./routes/me";
@@ -117,6 +118,7 @@ export async function buildServer(deps: ServerDeps) {
   await app.register(healthRoutes({ db: deps.db, redis: deps.redis }));
   await app.register(meRoutes({ db: deps.db, requireTenant }));
   await app.register(leadRoutes({ db: deps.db, requireTenant }));
+  await app.register(conversationRoutes({ db: deps.db, requireTenant }));
   await app.register(
     webhookRoutes({ db: deps.db, producer: deps.producer, keyRing: deps.keyRing, ...deps.webhooks }),
   );
