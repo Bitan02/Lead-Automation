@@ -34,6 +34,12 @@ import type {
   LlmToolSpec,
   LlmUsage,
 } from "./llm/types";
+import {
+  calendarKeyOf,
+  loadCalendarIntegration,
+  UnavailableCalendar,
+  type CalendarResolver,
+} from "./calendars";
 import { buildSystemPrompt } from "./prompts/builder";
 import { RESPOND_DESCRIPTION, RespondInput } from "./respond";
 import { agentRuns, nextState, suggestionCause, toolsFor, type Cause, type ToolName } from "./state-machine";
@@ -42,7 +48,9 @@ import { TOOLS, type HandoffReason, type ToolContext } from "./tools";
 export interface AgentDeps {
   db: Database;
   llm: LlmProvider;
-  calendar: CalendarAdapter;
+  /** Fixed calendar for every tenant (tests, simulator, evals). Otherwise `calendars` resolves one. */
+  calendar?: CalendarAdapter;
+  calendars?: CalendarResolver;
   logger: Logger;
   /** Enqueues a follow-up run when messages arrived during this one (worker only). */
   producer?: Pick<Producer, "agent">;
@@ -255,6 +263,19 @@ async function turn(
   const guardrails: Array<Record<string, unknown>> = [];
   if (injection) guardrails.push({ check: "injection_heuristic", result: "flagged" });
 
+  const [rule] = await tx
+    .select({ calendarIntegrationId: s.bookingRules.calendarIntegrationId })
+    .from(s.bookingRules)
+    .where(eq(s.bookingRules.active, true))
+    .orderBy(s.bookingRules.createdAt)
+    .limit(1);
+  const calIntegration = await loadCalendarIntegration(tx, rule?.calendarIntegrationId);
+  const calendar =
+    deps.calendar ??
+    (calIntegration && deps.calendars
+      ? deps.calendars(calIntegration)
+      : new UnavailableCalendar("No calendar is connected; a team member will follow up to book."));
+
   const ctx: ToolContext = {
     tx,
     orgId: input.orgId,
@@ -265,7 +286,8 @@ async function turn(
     lead,
     settings,
     questions,
-    calendar: deps.calendar,
+    calendar,
+    calendarKey: calendarKeyOf(calIntegration, input.orgId),
     state,
     causes,
     facts: [settings.businessSummary, ...settings.hardRules],
@@ -415,7 +437,7 @@ async function turn(
         continue;
       }
       const started = Date.now();
-      const out = await runTool(ctx, tc);
+      const out = await runTool(ctx, tc, input.isLastAttempt ?? false);
       toolLog.push({
         seq: toolLog.length + 1,
         name: tc.name,
@@ -533,6 +555,7 @@ const zeroUsage = (): LlmUsage => ({ inputTokens: 0, outputTokens: 0, cachedInpu
 async function runTool(
   ctx: ToolContext,
   tc: LlmToolCall,
+  lastAttempt: boolean,
 ): Promise<{ result: Record<string, unknown>; status: "ok" | "error" | "rejected" }> {
   const name = tc.name as ToolName;
   const def = TOOLS[name];
@@ -549,6 +572,9 @@ async function runTool(
     // A failing tool must not abort the turn: the model gets the error and can apologize or hand off.
     // (Database errors still abort the transaction and surface here as a retry.)
     if ((err as { code?: string }).code || /Failed query/.test((err as Error).message)) throw err;
+    // A transient provider failure (calendar rate limit, 503) retries the whole turn, which is
+    // safe because the turn is one transaction; on the last attempt the model hears about it instead.
+    if (err instanceof RetryableError && !lastAttempt) throw err;
     return { result: { error: `tool failed: ${(err as Error).message}` }, status: "error" };
   }
 }

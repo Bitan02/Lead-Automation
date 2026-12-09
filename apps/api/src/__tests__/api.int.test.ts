@@ -8,7 +8,8 @@ import { UnrecoverableError, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildServer, type App } from "../server";
-import { pipelineDeps } from "./harness";
+import { fakeGoogle, pipelineDeps, testKeyRing } from "./harness";
+import { decryptSecret } from "@repo/shared/crypto";
 
 const WEB = "http://localhost:3000";
 let tdb: TestDatabase;
@@ -47,7 +48,7 @@ class Client {
   cookies = new Map<string, string>();
   constructor(private readonly server: App) {}
   async req(
-    method: "GET" | "POST" | "PATCH",
+    method: "GET" | "POST" | "PATCH" | "DELETE",
     url: string,
     body?: unknown,
     headers: Record<string, string> = {},
@@ -494,5 +495,117 @@ describe("conversations and staff replies", () => {
     expect(row).toMatchObject({ status: "received", error: null });
     const jobs = await pipeline.producer.queue(QUEUES.ingest).getJobs(["waiting"]);
     expect(jobs.some((j) => j.id?.startsWith(`replay-${ev!.id}-`))).toBe(true);
+  });
+});
+
+describe("calendar integrations: Google OAuth", () => {
+  let A: Awaited<ReturnType<typeof signUpWithOrg>>;
+  const idToken = `h.${Buffer.from(JSON.stringify({ email: "owner@gmail.test" })).toString("base64url")}.s`;
+
+  beforeAll(async () => {
+    A = await signUpWithOrg("Cal Co", "cal-co");
+    fakeGoogle.handler = (url) => {
+      if (url.endsWith("/token"))
+        return Response.json({
+          access_token: "at",
+          expires_in: 3600,
+          refresh_token: "rt-secret-value",
+          scope: "openid email",
+          id_token: idToken,
+        });
+      if (url.endsWith("/revoke")) return new Response("", { status: 200 });
+      return new Response("{}", { status: 404 });
+    };
+  });
+
+  async function start(c = A.client) {
+    const r = await c.req("GET", "/v1/integrations/google/connect");
+    expect(r.status).toBe(302);
+    const loc = new URL(r.raw.headers.location as string);
+    return { loc, state: loc.searchParams.get("state")! };
+  }
+
+  it("redirects to Google with a signed state bound to a cookie", async () => {
+    const { loc } = await start();
+    expect(loc.origin).toBe("https://accounts.google.com");
+    expect(loc.searchParams.get("redirect_uri")).toBe(`${WEB}/v1/integrations/google/callback`);
+    expect(loc.searchParams.get("access_type")).toBe("offline");
+    expect(A.client.cookies.get("gcal_oauth")).toBeTruthy();
+  });
+
+  it("rejects a tampered state, and a state used from another browser", async () => {
+    const { state } = await start();
+    const bad = await A.client.req(
+      "GET",
+      `/v1/integrations/google/callback?code=x&state=${encodeURIComponent(state.slice(0, -2) + "xx")}`,
+    );
+    expect(bad.status).toBe(400);
+    // Same user, other browser: no matching cookie.
+    const other = new Client(app);
+    other.cookies = new Map([...A.client.cookies].filter(([k]) => k !== "gcal_oauth"));
+    const { state: s2 } = await start();
+    expect(
+      (await other.req("GET", `/v1/integrations/google/callback?code=x&state=${encodeURIComponent(s2)}`))
+        .status,
+    ).toBe(400);
+    // Another tenant can't finish A's flow.
+    const B = await signUpWithOrg("Other Co", "other-co");
+    B.client.cookies.set("gcal_oauth", A.client.cookies.get("gcal_oauth")!);
+    expect(
+      (await B.client.req("GET", `/v1/integrations/google/callback?code=x&state=${encodeURIComponent(s2)}`))
+        .status,
+    ).toBe(400);
+  });
+
+  it("connects: stores the refresh token encrypted, lists without secrets, disconnect revokes", async () => {
+    const { state } = await start();
+    fakeGoogle.calls.length = 0;
+    const cb = await A.client.req(
+      "GET",
+      `/v1/integrations/google/callback?code=auth-code&state=${encodeURIComponent(state)}`,
+    );
+    expect(cb.status).toBe(302);
+    expect(cb.raw.headers.location).toBe(`${WEB}/settings/integrations?calendar=connected`);
+    expect(new URLSearchParams(fakeGoogle.calls[0]!.body).get("code")).toBe("auth-code");
+
+    const [row] = await withMigrator(tdb.migratorUrl, (tx) =>
+      tx.select().from(schema.integrations).where(eq(schema.integrations.organizationId, A.orgId)),
+    );
+    expect(row).toMatchObject({ kind: "calendar", provider: "google", status: "connected" });
+    expect(row!.config).toMatchObject({
+      calendarId: "primary",
+      accountEmail: "owner@gmail.test",
+      calendarKey: `google:${row!.id}:primary`,
+    });
+    expect(Buffer.from(row!.secretCiphertext!).toString("utf8")).not.toContain("rt-secret-value");
+    const secret = decryptSecret(
+      testKeyRing,
+      { ciphertext: row!.secretCiphertext!, wrappedDek: row!.dekCiphertext!, keyVersion: row!.keyVersion! },
+      `integration:${row!.id}`,
+    );
+    expect(JSON.parse(secret)).toEqual({ refreshToken: "rt-secret-value" });
+
+    const list = await A.client.req("GET", "/v1/integrations");
+    expect(list.json().items).toEqual([
+      expect.objectContaining({ provider: "google", accountEmail: "owner@gmail.test", status: "connected" }),
+    ]);
+    expect(JSON.stringify(list.json())).not.toMatch(/rt-secret|ciphertext/i);
+
+    fakeGoogle.calls.length = 0;
+    const del = await A.client.req("DELETE", `/v1/integrations/${row!.id}`);
+    expect(del.status).toBe(200);
+    expect(del.json().status).toBe("disconnected");
+    expect(fakeGoogle.calls.map((c) => c.url)).toEqual(["https://oauth2.googleapis.com/revoke"]);
+    expect(new URLSearchParams(fakeGoogle.calls[0]!.body).get("token")).toBe("rt-secret-value");
+    const [after] = await withMigrator(tdb.migratorUrl, (tx) =>
+      tx.select().from(schema.integrations).where(eq(schema.integrations.id, row!.id)),
+    );
+    expect(after!.secretCiphertext).toBeNull();
+  });
+
+  it("sends the user back with the reason when they decline on Google's screen", async () => {
+    await start();
+    const r = await A.client.req("GET", "/v1/integrations/google/callback?error=access_denied");
+    expect(r.raw.headers.location).toBe(`${WEB}/settings/integrations?calendar=error&reason=access_denied`);
   });
 });

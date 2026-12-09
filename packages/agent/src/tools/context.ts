@@ -25,6 +25,8 @@ export interface ToolContext {
   settings: AgentSettings;
   questions: Question[];
   calendar: CalendarAdapter;
+  /** Our key for that calendar (appointments.calendar_key). */
+  calendarKey: string;
   /** Current state; tools read it and record causes, the runner applies them. */
   state: ConversationState;
   causes: Cause[];

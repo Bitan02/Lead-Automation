@@ -6,6 +6,8 @@ import { loadWorkerEnv } from "../env";
 const base = {
   DATABASE_URL: "postgres://a:b@localhost/x",
   DATABASE_SYSTEM_URL: "postgres://a:b@localhost/x",
+  ENCRYPTION_KEYS: "1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+  ENCRYPTION_ACTIVE_KEY_VERSION: "1",
 };
 const db = {} as Database;
 

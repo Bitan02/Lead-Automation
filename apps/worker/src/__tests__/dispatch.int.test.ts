@@ -4,6 +4,7 @@ import { seed, startTestDatabase, withMigrator, type TestDatabase } from "@repo/
 import { FatalError, MockMessagingAdapter } from "@repo/integrations";
 import { Producer, QUEUES } from "@repo/queue";
 import { RetryableError } from "@repo/shared";
+import { generateKey } from "@repo/shared/crypto";
 import { createLogger } from "@repo/shared/logger";
 import { Redis } from "ioredis";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -203,6 +204,8 @@ describe("end to end through real queues", () => {
       DATABASE_SYSTEM_URL: tdb.systemUrl,
       REDIS_URL: redisC.getConnectionUrl(),
       WORKER_METRICS_PORT: "0",
+      ENCRYPTION_KEYS: `1:${generateKey()}`,
+      ENCRYPTION_ACTIVE_KEY_VERSION: "1",
     });
     const worker = await startWorker(env);
     try {

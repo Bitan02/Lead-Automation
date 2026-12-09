@@ -53,7 +53,7 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
   const producer = new Producer(connection);
   const messaging = createMessaging(env, db);
   const opts = { connection, logger, concurrency: env.WORKER_CONCURRENCY };
-  const agent = createAgentAdapters(env);
+  const agent = createAgentAdapters(env, db, logger);
   const workers = [
     createWorker<IngestJob>(
       QUEUES.ingest,
@@ -89,7 +89,7 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
       (data, job) => {
         if (!job.data.orgId) throw new FatalError("agent job without orgId");
         return processAgent(
-          { db, logger, producer, llm: agent.llm, calendar: agent.calendar },
+          { db, logger, producer, llm: agent.llm, calendars: agent.calendars },
           {
             orgId: job.data.orgId,
             conversationId: data.conversationId,

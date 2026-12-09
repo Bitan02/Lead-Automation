@@ -222,30 +222,13 @@ async function activeRule(ctx: ToolContext) {
   return rule;
 }
 
-async function calendarKeyFor(ctx: ToolContext, rule: { calendarIntegrationId: string | null }) {
-  if (rule.calendarIntegrationId) {
-    const [i] = await ctx.tx
-      .select({ config: s.integrations.config })
-      .from(s.integrations)
-      .where(eq(s.integrations.id, rule.calendarIntegrationId));
-    const id = i?.config.calendarId;
-    if (typeof id === "string") return id;
-  }
-  const [i] = await ctx.tx
-    .select({ config: s.integrations.config })
-    .from(s.integrations)
-    .where(eq(s.integrations.kind, "calendar"))
-    .limit(1);
-  return typeof i?.config.calendarId === "string" ? i.config.calendarId : `org:${ctx.orgId}`;
-}
-
 async function findSlots(
   ctx: ToolContext,
   window: { from?: Date; to?: Date } = {},
 ): Promise<{ slots: Slot[]; calendarKey: string } | { error: string }> {
   const rule = await activeRule(ctx);
   if (!rule) return { error: "no booking rule configured" };
-  const calendarKey = await calendarKeyFor(ctx, rule);
+  const calendarKey = ctx.calendarKey;
   const horizonEnd = new Date(ctx.now.getTime() + (rule.maxDaysAhead + 1) * 86_400_000);
   const external = await ctx.calendar.freeBusy(calendarKey, ctx.now, horizonEnd);
   const ours = await ctx.tx
@@ -315,7 +298,7 @@ async function book(ctx: ToolContext, slotId: string, mode: "book" | "reschedule
   }
   const rule = await activeRule(ctx);
   if (!rule) return err("no booking rule configured");
-  const calendarKey = await calendarKeyFor(ctx, rule);
+  const calendarKey = ctx.calendarKey;
   const start = new Date(slot.startUtc);
   const end = new Date(slot.endUtc);
 

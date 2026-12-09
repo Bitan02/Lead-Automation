@@ -1,4 +1,14 @@
-import { baseEnv, dbEnv, loadEnv, otelEnv, providerEnv, redisEnv, webhookEnv } from "@repo/shared/env";
+import {
+  authEnv,
+  baseEnv,
+  cryptoEnv,
+  dbEnv,
+  loadEnv,
+  otelEnv,
+  providerEnv,
+  redisEnv,
+  webhookEnv,
+} from "@repo/shared/env";
 import { z } from "zod";
 
 export const workerEnvSchema = baseEnv
@@ -7,6 +17,9 @@ export const workerEnvSchema = baseEnv
   .extend(providerEnv.shape)
   .extend(otelEnv.shape)
   .extend(webhookEnv.shape)
+  .extend(cryptoEnv.shape)
+  // Google OAuth client, shared with sign-in; the worker uses it to refresh calendar tokens.
+  .extend(authEnv.pick({ GOOGLE_CLIENT_ID: true, GOOGLE_CLIENT_SECRET: true }).shape)
   .extend({
     /** Port for /healthz and /metrics (Prometheus). */
     WORKER_METRICS_PORT: z.coerce.number().int().default(4100),

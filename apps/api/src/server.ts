@@ -22,6 +22,7 @@ import { createTenantGuard } from "./plugins/tenant";
 import { adminRoutes } from "./routes/admin";
 import { conversationRoutes } from "./routes/conversations";
 import { healthRoutes } from "./routes/health";
+import { integrationRoutes, type IntegrationDeps } from "./routes/integrations";
 import { leadRoutes } from "./routes/leads";
 import { meRoutes } from "./routes/me";
 import { webhookRoutes, type WebhookDeps } from "./routes/webhooks";
@@ -39,6 +40,7 @@ export interface ServerDeps {
   producer: WebhookDeps["producer"];
   keyRing: WebhookDeps["keyRing"];
   webhooks: Omit<WebhookDeps, "db" | "producer" | "keyRing">;
+  integrations: Pick<IntegrationDeps, "stateSecret" | "google" | "fetch">;
 }
 
 export async function buildServer(deps: ServerDeps) {
@@ -121,6 +123,15 @@ export async function buildServer(deps: ServerDeps) {
   await app.register(leadRoutes({ db: deps.db, requireTenant }));
   await app.register(conversationRoutes({ db: deps.db, producer: deps.producer, requireTenant }));
   await app.register(adminRoutes({ db: deps.db, producer: deps.producer, requireTenant }));
+  await app.register(
+    integrationRoutes({
+      db: deps.db,
+      keyRing: deps.keyRing,
+      requireTenant,
+      webOrigin: deps.webOrigin,
+      ...deps.integrations,
+    }),
+  );
   await app.register(
     webhookRoutes({ db: deps.db, producer: deps.producer, keyRing: deps.keyRing, ...deps.webhooks }),
   );

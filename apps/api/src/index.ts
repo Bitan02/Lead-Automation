@@ -51,6 +51,13 @@ export async function startApi(env = loadApiEnv()) {
       resendWebhookSecret: env.RESEND_WEBHOOK_SECRET,
       mockEnabled: env.MOCK_WEBHOOKS_ENABLED ?? env.NODE_ENV !== "production",
     },
+    integrations: {
+      stateSecret: env.BETTER_AUTH_SECRET,
+      google:
+        env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
+          ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
+          : undefined,
+    },
   });
   await app.listen({ port: env.API_PORT, host: env.API_HOST });
 

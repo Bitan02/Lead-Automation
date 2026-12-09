@@ -29,7 +29,13 @@ export async function request(
   fetchImpl: Fetch,
   url: string,
   init: RequestInit,
-  opts: { provider: string; timeoutMs?: number; idempotent: boolean },
+  opts: {
+    provider: string;
+    timeoutMs?: number;
+    idempotent: boolean;
+    /** Statuses returned to the caller instead of thrown (e.g. 404 or 410 meaning "already gone"). */
+    allow?: number[];
+  },
 ): Promise<Response> {
   let res: Response;
   try {
@@ -41,7 +47,7 @@ export async function request(
     // Timeout or reset mid-request: the provider may have accepted it.
     throw new UnknownOutcomeError(msg, { cause: err });
   }
-  if (res.ok) return res;
+  if (res.ok || opts.allow?.includes(res.status)) return res;
 
   const body = await res.text().catch(() => "");
   const detail = `${opts.provider} ${res.status}: ${body.slice(0, 300)}`;
