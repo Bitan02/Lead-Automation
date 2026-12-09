@@ -1,0 +1,49 @@
+import { createAuth } from "@repo/auth/server";
+import { createDatabase } from "@repo/db";
+import { createLogger } from "@repo/shared/logger";
+import { Redis } from "ioredis";
+import { createSmtpSender } from "./email";
+import { loadApiEnv } from "./env";
+import { buildServer } from "./server";
+
+export { buildServer } from "./server";
+
+/**
+ * Starts the API. Exported (not just run from main.ts) so a single-process deployment can start
+ * the API and the worker together on a free host (see ADR-0016).
+ */
+export async function startApi(env = loadApiEnv()) {
+  const logger = createLogger({ name: "api", level: env.LOG_LEVEL, pretty: env.NODE_ENV === "development" });
+  const db = createDatabase({ url: env.DATABASE_URL, systemUrl: env.DATABASE_SYSTEM_URL });
+  const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 2, lazyConnect: false });
+  const auth = createAuth({
+    db,
+    secret: env.BETTER_AUTH_SECRET,
+    baseURL: env.BETTER_AUTH_URL,
+    trustedOrigins: [env.WEB_ORIGIN],
+    sendEmail: createSmtpSender(env.SMTP_URL, env.EMAIL_FROM),
+    google:
+      env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
+        ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
+        : undefined,
+    production: env.NODE_ENV === "production",
+  });
+
+  const app = await buildServer({
+    db,
+    redis,
+    auth,
+    logger,
+    webOrigin: env.WEB_ORIGIN,
+    authRateLimitPerMin: env.AUTH_RATE_LIMIT_PER_MIN,
+    apiRateLimitPerMin: env.API_RATE_LIMIT_PER_MIN,
+    trustProxy: env.NODE_ENV === "production",
+  });
+  await app.listen({ port: env.API_PORT, host: env.API_HOST });
+
+  const stop = async () => {
+    await app.close();
+    await Promise.allSettled([db.close(), redis.quit()]);
+  };
+  return { app, stop };
+}

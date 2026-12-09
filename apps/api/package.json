@@ -1,0 +1,42 @@
+{
+  "name": "@repo/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/main.ts",
+    "build": "tsup",
+    "start": "node dist/main.js",
+    "lint": "eslint src",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --exclude \"**/*.int.test.ts\"",
+    "test:integration": "vitest run int.test"
+  },
+  "dependencies": {
+    "@fastify/cors": "^11.4.3",
+    "@fastify/helmet": "^13.2.1",
+    "@fastify/rate-limit": "^11.3.0",
+    "@fastify/swagger": "^9.9.6",
+    "@fastify/swagger-ui": "^6.1.5",
+    "@repo/auth": "workspace:*",
+    "@repo/db": "workspace:*",
+    "@repo/observability": "workspace:*",
+    "@repo/shared": "workspace:*",
+    "better-auth": "^1.7.30",
+    "fastify": "^5.12.8",
+    "fastify-type-provider-zod": "^7.0.0",
+    "ioredis": "^6.1.1",
+    "nodemailer": "^10.6.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@testcontainers/redis": "^12.2.2",
+    "@types/nodemailer": "^8.0.2",
+    "tsup": "^9.0.0",
+    "tsx": "^4.23.15",
+    "vitest": "^5.1.2"
+  }
+}

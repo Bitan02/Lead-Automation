@@ -6,7 +6,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import postgres from "postgres";
+import { drizzle } from "drizzle-orm/postgres-js";
 import { runMigrations } from "./migrate";
+import * as schema from "./schema";
 
 export interface TestDatabase {
   container: StartedPostgreSqlContainer;
@@ -51,4 +53,17 @@ export async function startTestDatabase(): Promise<TestDatabase> {
       await container.stop();
     },
   };
+}
+
+/** Run `fn` as the table owner (RLS does not apply). Tests only: for arranging fixtures. */
+export async function withMigrator<T>(
+  migratorUrl: string,
+  fn: (db: import("drizzle-orm/postgres-js").PostgresJsDatabase<typeof schema>) => Promise<T>,
+): Promise<T> {
+  const client = postgres(migratorUrl, { max: 1, onnotice: () => {} });
+  try {
+    return await fn(drizzle(client, { schema }));
+  } finally {
+    await client.end();
+  }
 }

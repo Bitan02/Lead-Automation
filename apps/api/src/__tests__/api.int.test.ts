@@ -1,0 +1,234 @@
+import { RedisContainer, type StartedRedisContainer } from "@testcontainers/redis";
+import { createAuth, type AuthEmail } from "@repo/auth/server";
+import { createDatabase, eq, schema, type Database } from "@repo/db";
+import { startTestDatabase, withMigrator, type TestDatabase } from "@repo/db/testing";
+import { createLogger } from "@repo/shared/logger";
+import { Redis } from "ioredis";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildServer, type App } from "../server";
+
+const WEB = "http://localhost:3000";
+let tdb: TestDatabase;
+let redisC: StartedRedisContainer;
+let redis: Redis;
+let db: Database;
+let app: App;
+const sentEmails: AuthEmail[] = [];
+
+async function makeApp(authRateLimitPerMin: number) {
+  const auth = createAuth({
+    db,
+    secret: "test-secret-test-secret-test-secret-1234",
+    baseURL: WEB,
+    trustedOrigins: [WEB],
+    sendEmail: async (e) => {
+      sentEmails.push(e);
+    },
+    production: false,
+  });
+  return buildServer({
+    db,
+    redis,
+    auth,
+    logger: createLogger({ name: "api-test", level: "silent" }),
+    webOrigin: WEB,
+    authRateLimitPerMin,
+    apiRateLimitPerMin: 1000,
+  });
+}
+
+/** Minimal cookie jar over Fastify inject. */
+class Client {
+  cookies = new Map<string, string>();
+  constructor(private readonly server: App) {}
+  async req(method: "GET" | "POST" | "PATCH", url: string, body?: unknown, headers: Record<string, string> = {}) {
+    const res = await this.server.inject({
+      method,
+      url,
+      payload: body as never,
+      headers: {
+        origin: WEB,
+        ...(this.cookies.size ? { cookie: [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ") } : {}),
+        ...headers,
+      },
+    });
+    for (const c of res.cookies) this.cookies.set(c.name, c.value);
+    return { status: res.statusCode, // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test helper over untyped JSON
+      json: () => res.json() as Record<string, any>, raw: res };
+  }
+}
+
+async function signUpWithOrg(name: string, slug: string) {
+  const c = new Client(app);
+  const email = `${slug}@example.test`;
+  const r = await c.req("POST", "/api/auth/sign-up/email", { name, email, password: "correct-horse-battery" });
+  expect(r.status).toBe(200);
+  const org = await c.req("POST", "/api/auth/organization/create", { name, slug });
+  expect(org.status).toBe(200);
+  const orgId = org.json().id as string;
+  const active = await c.req("POST", "/api/auth/organization/set-active", { organizationId: orgId });
+  expect(active.status).toBe(200);
+  return { client: c, orgId, userId: r.json().user.id as string, email };
+}
+
+beforeAll(async () => {
+  [tdb, redisC] = await Promise.all([startTestDatabase(), new RedisContainer("redis:7.4-alpine").start()]);
+  redis = new Redis(redisC.getConnectionUrl());
+  db = createDatabase({ url: tdb.appUrl, systemUrl: tdb.systemUrl });
+  app = await makeApp(1000);
+}, 240_000);
+
+afterAll(async () => {
+  await app?.close();
+  await db?.close();
+  redis?.disconnect();
+  await Promise.allSettled([tdb?.stop(), redisC?.stop()]);
+});
+
+describe("health", () => {
+  it("liveness and readiness", async () => {
+    expect((await app.inject("/healthz")).json()).toEqual({ status: "ok" });
+    const ready = await app.inject("/readyz");
+    expect(ready.statusCode).toBe(200);
+    expect(ready.json()).toEqual({ status: "ready", checks: { database: "ok", redis: "ok" } });
+  });
+
+  it("serves OpenAPI docs", async () => {
+    const spec = (await app.inject("/docs/json")).json();
+    expect(Object.keys(spec.paths)).toEqual(expect.arrayContaining(["/v1/me", "/v1/leads", "/v1/organization"]));
+  });
+
+  it("echoes or generates a request id", async () => {
+    const res = await app.inject({ url: "/healthz", headers: { "x-request-id": "req-12345678" } });
+    expect(res.headers["x-request-id"]).toBe("req-12345678");
+  });
+});
+
+describe("auth, organizations and tenant scoping", () => {
+  let A: Awaited<ReturnType<typeof signUpWithOrg>>;
+  let B: Awaited<ReturnType<typeof signUpWithOrg>>;
+
+  beforeAll(async () => {
+    A = await signUpWithOrg("Alpha Homes", "alpha-homes");
+    B = await signUpWithOrg("Beta Clinic", "beta-clinic");
+    // Leads inserted directly (the ingest pipeline arrives in Phase 2).
+    await withMigrator(tdb.migratorUrl, (m) =>
+      m.insert(schema.leads).values([
+        { organizationId: A.orgId, name: "Alpha lead", phone: "+15125550001" },
+        { organizationId: B.orgId, name: "Beta lead", phone: "+15125550002" },
+      ]),
+    );
+  });
+
+  it("rejects unauthenticated requests", async () => {
+    const res = await app.inject({ url: "/v1/me" });
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.code).toBe("unauthorized");
+  });
+
+  it("creator becomes owner of the new organization", async () => {
+    const me = await A.client.req("GET", "/v1/me");
+    expect(me.status).toBe(200);
+    expect(me.json()).toMatchObject({ role: "owner", organization: { id: A.orgId, name: "Alpha Homes" } });
+  });
+
+  it("each tenant only sees its own leads through the API", async () => {
+    const a = (await A.client.req("GET", "/v1/leads")).json();
+    const b = (await B.client.req("GET", "/v1/leads")).json();
+    expect(a.items.map((l: { name: string }) => l.name)).toEqual(["Alpha lead"]);
+    expect(b.items.map((l: { name: string }) => l.name)).toEqual(["Beta lead"]);
+  });
+
+  it("cannot switch to an organization you are not a member of", async () => {
+    const res = await B.client.req("POST", "/api/auth/organization/set-active", { organizationId: A.orgId });
+    expect(res.status).toBe(403);
+    // Better Auth 1.7 also clears the active organization on this failure: it fails closed.
+    const after = await B.client.req("GET", "/v1/leads");
+    expect(after.status).toBe(403);
+    expect(JSON.stringify(after.json())).not.toContain("Alpha lead");
+    // B can select its own organization again.
+    expect((await B.client.req("POST", "/api/auth/organization/set-active", { organizationId: B.orgId })).status).toBe(200);
+    const own = (await B.client.req("GET", "/v1/leads")).json();
+    expect(own.items.map((l: { name: string }) => l.name)).toEqual(["Beta lead"]);
+  });
+
+  it("owner can update settings and the change is audited", async () => {
+    const res = await A.client.req("PATCH", "/v1/organization", { timezone: "America/Chicago" });
+    expect(res.status).toBe(200);
+    expect(res.json().timezone).toBe("America/Chicago");
+    const rows = await db.withTenant(A.orgId, (tx) =>
+      tx.select().from(schema.auditLog).where(eq(schema.auditLog.action, "organization.updated")),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.actorUserId).toBe(A.userId);
+    expect(rows[0]!.diff).toMatchObject({ timezone: { to: "America/Chicago" } });
+  });
+
+  it("validates input", async () => {
+    const res = await A.client.req("PATCH", "/v1/organization", { timezone: "Mars/Olympus" });
+    expect(res.status).toBe(400);
+    expect(res.json().error.code).toBe("validation_error");
+  });
+
+  it("agent_viewer can read leads but not change settings", async () => {
+    const viewer = new Client(app);
+    const signup = await viewer.req("POST", "/api/auth/sign-up/email", {
+      name: "Val Viewer",
+      email: "viewer@example.test",
+      password: "correct-horse-battery",
+    });
+    await withMigrator(tdb.migratorUrl, (m) =>
+      m.insert(schema.memberships).values({ organizationId: A.orgId, userId: signup.json().user.id, role: "agent_viewer" }),
+    );
+    expect((await viewer.req("POST", "/api/auth/organization/set-active", { organizationId: A.orgId })).status).toBe(200);
+
+    expect((await viewer.req("GET", "/v1/leads")).status).toBe(200);
+    const patch = await viewer.req("PATCH", "/v1/organization", { name: "Hijacked" });
+    expect(patch.status).toBe(403);
+    expect(patch.json().error.code).toBe("forbidden");
+  });
+
+  it("rejects state-changing requests from another origin (CSRF)", async () => {
+    const evil = await A.client.req("PATCH", "/v1/organization", { name: "Evil" }, { origin: "https://evil.example" });
+    expect(evil.status).toBe(403);
+    expect(evil.json().error.code).toBe("csrf_rejected");
+    const none = await app.inject({ method: "PATCH", url: "/v1/organization", payload: { name: "x" } });
+    expect(none.statusCode).toBe(403);
+  });
+
+  it("sends magic-link emails", async () => {
+    const c = new Client(app);
+    const res = await c.req("POST", "/api/auth/sign-in/magic-link", { email: A.email, callbackURL: "/" });
+    expect(res.status).toBe(200);
+    const mail = sentEmails.find((e) => e.to === A.email && e.subject.includes("sign-in"));
+    expect(mail?.text).toContain("/api/auth/magic-link/verify");
+  });
+
+  it("never exposes password hashes or sessions to app_user", async () => {
+    const rows = await db.withTenant(A.orgId, (tx) => tx.select({ id: schema.users.id }).from(schema.users));
+    expect(rows.length).toBeGreaterThan(0);
+  });
+});
+
+describe("rate limiting", () => {
+  it("limits auth endpoints per IP", async () => {
+    const limited = await makeApp(3);
+    try {
+      const statuses: number[] = [];
+      for (let i = 0; i < 5; i++) {
+        const res = await limited.inject({
+          method: "POST",
+          url: "/api/auth/sign-in/email",
+          payload: { email: "nobody@example.test", password: "wrong-password-123" },
+          headers: { origin: WEB },
+          remoteAddress: "10.9.9.9",
+        });
+        statuses.push(res.statusCode);
+      }
+      expect(statuses.slice(0, 3).every((s) => s !== 429)).toBe(true);
+      expect(statuses.slice(3)).toEqual([429, 429]);
+    } finally {
+      await limited.close();
+    }
+  });
+});

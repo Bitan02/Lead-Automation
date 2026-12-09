@@ -1,0 +1,117 @@
+import cors from "@fastify/cors";
+import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
+import swagger from "@fastify/swagger";
+import swaggerUi from "@fastify/swagger-ui";
+import type { Auth } from "@repo/auth/server";
+import type { Database } from "@repo/db";
+import { newId, runWithContext } from "@repo/shared";
+import type { Logger } from "@repo/shared/logger";
+import { fromNodeHeaders } from "better-auth/node";
+import Fastify, { type FastifyBaseLogger } from "fastify";
+import {
+  jsonSchemaTransform,
+  serializerCompiler,
+  validatorCompiler,
+  type ZodTypeProvider,
+} from "fastify-type-provider-zod";
+import type { Redis } from "ioredis";
+import { registerCsrf } from "./plugins/csrf";
+import { registerErrorHandler } from "./plugins/errors";
+import { createTenantGuard } from "./plugins/tenant";
+import { healthRoutes } from "./routes/health";
+import { leadRoutes } from "./routes/leads";
+import { meRoutes } from "./routes/me";
+
+export interface ServerDeps {
+  db: Database;
+  redis: Redis;
+  auth: Auth;
+  logger: Logger;
+  webOrigin: string;
+  authRateLimitPerMin: number;
+  apiRateLimitPerMin: number;
+  /** Trust X-Forwarded-* from the reverse proxy in front of us. */
+  trustProxy?: boolean;
+}
+
+export async function buildServer(deps: ServerDeps) {
+  const app = Fastify({
+    loggerInstance: deps.logger as FastifyBaseLogger,
+    genReqId: (req) => {
+      const incoming = req.headers["x-request-id"];
+      return typeof incoming === "string" && /^[\w-]{8,64}$/.test(incoming) ? incoming : newId();
+    },
+    trustProxy: deps.trustProxy ?? false,
+    bodyLimit: 1_048_576,
+  }).withTypeProvider<ZodTypeProvider>();
+
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+
+  // Every log line for this request carries reqId (and orgId once known).
+  app.addHook("onRequest", (req, reply, done) => {
+    reply.header("x-request-id", req.id);
+    runWithContext({ reqId: req.id }, done);
+  });
+
+  registerErrorHandler(app);
+  await app.register(helmet, { contentSecurityPolicy: false });
+  await app.register(cors, { origin: [deps.webOrigin], credentials: true });
+  await app.register(rateLimit, {
+    global: true,
+    max: deps.apiRateLimitPerMin,
+    timeWindow: "1 minute",
+    redis: deps.redis,
+    nameSpace: "rl:",
+    allowList: (req) => req.url === "/healthz" || req.url === "/readyz",
+    errorResponseBuilder: (_req, ctx) => ({
+      statusCode: 429,
+      error: { code: "rate_limited", message: `Too many requests; retry in ${Math.ceil(ctx.ttl / 1000)}s` },
+    }),
+  });
+  registerCsrf(app, { allowedOrigins: [deps.webOrigin], exemptPrefixes: ["/webhooks/", "/api/auth/"] });
+
+  await app.register(swagger, {
+    openapi: {
+      info: { title: "Lead Automation API", version: "0.1.0" },
+      components: { securitySchemes: { session: { type: "apiKey", in: "cookie", name: "better-auth.session_token" } } },
+    },
+    transform: jsonSchemaTransform,
+  });
+  await app.register(swaggerUi, { routePrefix: "/docs" });
+
+  // Better Auth (sign-up/in, sessions, organizations, invitations, magic links).
+  app.route({
+    method: ["GET", "POST"],
+    url: "/api/auth/*",
+    config: { rateLimit: { max: deps.authRateLimitPerMin, timeWindow: "1 minute" } },
+    schema: { hide: true },
+    async handler(req, reply) {
+      const url = new URL(req.url, `${req.protocol}://${req.headers.host ?? "localhost"}`);
+      const hasBody = req.method !== "GET" && req.body !== undefined && req.body !== null;
+      const res = await deps.auth.handler(
+        new Request(url, {
+          method: req.method,
+          headers: fromNodeHeaders(req.headers),
+          body: hasBody ? JSON.stringify(req.body) : undefined,
+        }),
+      );
+      reply.status(res.status);
+      res.headers.forEach((value, key) => {
+        if (key.toLowerCase() !== "set-cookie") reply.header(key, value);
+      });
+      const cookies = res.headers.getSetCookie();
+      if (cookies.length) reply.header("set-cookie", cookies);
+      return reply.send(res.body ? await res.text() : null);
+    },
+  });
+
+  const requireTenant = createTenantGuard({ auth: deps.auth, db: deps.db });
+  await app.register(healthRoutes({ db: deps.db, redis: deps.redis }));
+  await app.register(meRoutes({ db: deps.db, requireTenant }));
+  await app.register(leadRoutes({ db: deps.db, requireTenant }));
+
+  return app;
+}
+export type App = Awaited<ReturnType<typeof buildServer>>;
