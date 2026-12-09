@@ -366,8 +366,29 @@ describe("conversations and staff replies", () => {
   it("release hands back to the AI in the state it was in", async () => {
     const res = await A.client.req("POST", `/v1/conversations/${convId}/release`);
     expect(res.json()).toMatchObject({ control: "ai", state: "QUALIFYING" });
+    // Gina's question was never processed by the agent and staff replied after it, so no resume.
+    const agentJobs = await pipeline.producer.queue(QUEUES.agent).getJobs(["delayed", "waiting"]);
+    expect(agentJobs).toHaveLength(0);
     const t = await A.client.req("POST", `/v1/conversations/${convId}/takeover`);
     expect(t.json()).toMatchObject({ control: "human", state: "HANDOFF" });
+
+    // The lead writes again while staff has it; staff hands back without answering.
+    await withMigrator(tdb.migratorUrl, (m) =>
+      m.insert(schema.messages).values({
+        organizationId: A.orgId,
+        conversationId: convId,
+        direction: "in",
+        channel: "sms",
+        author: "lead",
+        body: "Also, do you open Saturdays?",
+        providerId: "SM-gina-2",
+        status: "received",
+      }),
+    );
+    await A.client.req("POST", `/v1/conversations/${convId}/release`);
+    const resumed = await pipeline.producer.queue(QUEUES.agent).getJobs(["delayed", "waiting"]);
+    expect(resumed.map((j) => j.data.data)).toEqual([{ conversationId: convId, trigger: "inbound" }]);
+    await A.client.req("POST", `/v1/conversations/${convId}/takeover`);
   });
 
   it("refuses to message an opted-out lead", async () => {

@@ -10,6 +10,7 @@ import {
   type Database,
   type TenantTx,
 } from "@repo/db";
+import type { Producer } from "@repo/queue";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { HttpError, notFound } from "../plugins/errors";
@@ -134,7 +135,7 @@ async function setControl(
 }
 
 export const conversationRoutes =
-  (deps: { db: Database; requireTenant: TenantGuard }): FastifyPluginAsyncZod =>
+  (deps: { db: Database; producer: Producer; requireTenant: TenantGuard }): FastifyPluginAsyncZod =>
   async (app) => {
     app.get(
       "/v1/conversations",
@@ -305,7 +306,8 @@ export const conversationRoutes =
       },
       async (req) => {
         const t = req.tenant!;
-        return deps.db.withTenant(t.orgId, async (tx) => {
+        let resume = false;
+        const result = await deps.db.withTenant(t.orgId, async (tx) => {
           const conv = await lockConversation(tx, req.params.id);
           if (conv.control !== "ai") {
             const [h] = await tx
@@ -319,9 +321,25 @@ export const conversationRoutes =
               .set({ resolvedAt: new Date() })
               .where(and(eq(s.handoffs.conversationId, conv.id!), sql`${s.handoffs.resolvedAt} is null`));
             await audit(tx, t, req.ip, "conversation.release", conv.id!, { state: back });
+            // Pick up anything the lead said while staff had it (and staff didn't answer).
+            const [pending] = await tx
+              .select({ id: s.messages.id })
+              .from(s.messages)
+              .where(
+                and(
+                  eq(s.messages.conversationId, conv.id!),
+                  eq(s.messages.direction, "in"),
+                  sql`${s.messages.processedAt} is null`,
+                  sql`${s.messages.createdAt} > coalesce((select max(o.created_at) from messages o where o.conversation_id = ${conv.id!} and o.direction = 'out'), 'epoch')`,
+                ),
+              )
+              .limit(1);
+            resume = Boolean(pending) && !conv.leadOptedOutAt;
           }
           return toConversation(await lockConversation(tx, req.params.id));
         });
+        if (resume) await deps.producer.agent(t.orgId, result.id, "inbound");
+        return result;
       },
     );
   };

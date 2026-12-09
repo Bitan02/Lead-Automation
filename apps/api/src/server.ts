@@ -119,7 +119,7 @@ export async function buildServer(deps: ServerDeps) {
   await app.register(healthRoutes({ db: deps.db, redis: deps.redis }));
   await app.register(meRoutes({ db: deps.db, requireTenant }));
   await app.register(leadRoutes({ db: deps.db, requireTenant }));
-  await app.register(conversationRoutes({ db: deps.db, requireTenant }));
+  await app.register(conversationRoutes({ db: deps.db, producer: deps.producer, requireTenant }));
   await app.register(adminRoutes({ db: deps.db, producer: deps.producer, requireTenant }));
   await app.register(
     webhookRoutes({ db: deps.db, producer: deps.producer, keyRing: deps.keyRing, ...deps.webhooks }),
