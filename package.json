@@ -19,7 +19,8 @@
     "db:migrate": "pnpm --filter @repo/db db:migrate",
     "db:seed": "pnpm --filter @repo/db db:seed",
     "infra:up": "docker compose -f infra/docker-compose.yml up -d",
-    "infra:down": "docker compose -f infra/docker-compose.yml down"
+    "infra:down": "docker compose -f infra/docker-compose.yml down",
+    "simulate": "pnpm --filter @repo/agent simulate"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

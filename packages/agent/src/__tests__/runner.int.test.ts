@@ -401,19 +401,17 @@ describe("pre-LLM guards and concurrency", () => {
       model: "chatty",
       async complete(req) {
         await m((tx) =>
-          tx
-            .insert(s.messages)
-            .values({
-              organizationId: orgId,
-              conversationId: convId,
-              direction: "in",
-              channel: "sms",
-              author: "lead",
-              body: "also, Austin",
-              providerId: `late-${++n}`,
-              status: "received",
-              createdAt: later,
-            }),
+          tx.insert(s.messages).values({
+            organizationId: orgId,
+            conversationId: convId,
+            direction: "in",
+            channel: "sms",
+            author: "lead",
+            body: "also, Austin",
+            providerId: `late-${++n}`,
+            status: "received",
+            createdAt: later,
+          }),
         );
         return new MockLlm().complete(req);
       },

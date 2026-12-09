@@ -10,7 +10,8 @@
     "lint": "eslint src",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --passWithNoTests --exclude \"**/*.int.test.ts\"",
-    "test:integration": "vitest run int.test"
+    "test:integration": "vitest run int.test",
+    "simulate": "tsx --env-file-if-exists=../../.env src/cli/simulate.ts"
   },
   "dependencies": {
     "@repo/db": "workspace:*",
@@ -23,6 +24,7 @@
   "devDependencies": {
     "@types/luxon": "^3.7.6",
     "vitest": "^5.1.2",
-    "@testcontainers/postgresql": "^12.2.2"
+    "@testcontainers/postgresql": "^12.2.2",
+    "tsx": "^4.23.15"
   }
 }
