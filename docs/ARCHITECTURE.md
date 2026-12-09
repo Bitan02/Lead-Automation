@@ -22,7 +22,8 @@
 8. Key decisions and trade-offs
 9. Risks
 10. Phase plan (task breakdown)
-11. Open questions
+11. Resolved questions
+    12–17. Implementation notes (Phases 2–7)
 
 ---
 
@@ -1014,3 +1015,53 @@ eventTypeId?}` registers our webhook; `GET /v1/integrations` lists connections w
 - **Not done:** inviting team members from the UI (Better Auth's organization API exists; no page
   yet), assigning handoffs to a person, notification sounds or browser notifications, editing a
   lead's fields by hand, CSV export, and dark mode.
+
+## 17. Implementation notes (Phase 7)
+
+- **Evals:** 42 scenarios (qualify, book, knowledge, handoff, safety, lifecycle). The mock model
+  passes 42/42 with 0 universal violations. The 17 rubric checks need a real model and were
+  skipped. The real-model comparison is still pending an LLM key.
+- **End-to-end:** Playwright in `tools/e2e`, 5 tests: sign-in redirects and security headers;
+  sign-up through onboarding and the test chat; a lead's SMS appearing live, AI reply, takeover,
+  staff reply and hand-back; export and erase. They pass against the dev servers, `next start`, and
+  the combined `apps/server` process. CI runs them against a freshly built stack.
+- **Security pass:**
+  - `pnpm audit` is clean, with two overrides for dev-only advisories, and runs in CI.
+  - Tenant guards moved from preHandler to preValidation, so an unauthenticated request gets 401
+    before its body is validated (no schema leaks).
+  - An authorization matrix test covers every `/v1` route as anonymous, as a user without an
+    organization and as `agent_viewer`.
+  - The web app sends CSP, HSTS (in production), frame-ancestors none, nosniff, Referrer-Policy,
+    Permissions-Policy and COOP.
+  - API docs are off in production unless `API_DOCS_ENABLED=true`.
+  - **Known gap:** the CSP allows inline scripts.
+- **GDPR:** lead export (JSON) and erase. See RUNBOOK "Privacy requests" for what erase does not
+  reach.
+- **Key rotation:** `pnpm keys:rewrap`.
+- **Deployment** (ADR-0016): Vercel for web. One container from `Dockerfile` runs
+  `apps/server` (API + worker in one process, optional migrate and demo seed at boot), with Redis
+  and Postgres 18 on Northflank. `packages/db/sql/production-roles.sql` sets up roles with a
+  non-superuser admin (tested on a fresh Postgres 18). The SSE client now reconnects by itself after
+  error responses, which a browser's EventSource never does, and re-fetches after every reconnect.
+- **Load test** (k6 in Docker, `tools/load`): 100 leads text at the same instant, on one laptop with
+  local Docker Postgres and Redis.
+
+  | Simulated LLM call | Agent concurrency | Replied | ≤ 60 s | p50  | p95  | max  |
+  | ------------------ | ----------------- | ------- | ------ | ---- | ---- | ---- |
+  | none (mock)        | 4                 | 100     | 100    | 4 s  | 5 s  | 5 s  |
+  | 1.5 s              | 4                 | 100     | 72     | 32 s | 77 s | 80 s |
+  | 1.5 s              | 12                | 100     | 100    | 18 s | 27 s | 30 s |
+  | 3 s                | 12                | 100     | 100    | 33 s | 51 s | 57 s |
+
+  The webhook accepted all 100 in under 0.25 s (p95). The bottleneck is concurrent AI turns, so
+  the default rose from 4 to 12 and the worker's pool now scales with it. These numbers come from a
+  laptop, not the free host's smaller CPU, and the 1.5 s and 3 s rows use a simulated model, not a
+  real one. Real model latency is unmeasured until a key exists.
+
+- **Not done:**
+  - The Docker image has not been built on this machine (that needs the `node:24-alpine` image);
+    CI builds it.
+  - Nothing has been deployed to Vercel or Northflank (that needs your accounts).
+  - Northflank's Postgres version offering is unverified.
+  - The CSP still allows inline scripts.
+  - Erase does not reach the CRM, the calendar or the provider logs.
