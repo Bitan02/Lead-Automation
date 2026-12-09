@@ -241,6 +241,34 @@ type; the booking rule's working hours are not used.
 | Cal.com cancellation not reflected                                 | Check `webhook_events` where `provider = 'calcom:<id>'`. No rows means Cal.com isn't reaching us (URL, tunnel) or the signature fails (401 in API logs). |
 | Reminder not sent                                                  | `scheduled_jobs` row `cancelled` with a reason (opted out, appointment no longer confirmed, quiet hours until the appointment).                          |
 
+## Staff alerts and follow-ups
+
+- **Alerts** go by email through `SMTP_URL` (locally Mailpit: http://localhost:58025). Recipients
+  are `agent_settings.handoff_notify_emails`, or the tenant's owners and admins when that is empty.
+  A missing alert: look for the `notify_staff` row in `outbox` (`last_error` says "no recipients"
+  or the SMTP error); dead rows can be replayed.
+- **Follow-ups** are `scheduled_jobs` rows of kind `follow_up`. A `cancelled` row records why in
+  `payload.result` (lead replied, staff has control, stage, opted out, WhatsApp window closed). The
+  agent run for a follow-up has trigger `follow_up` in `agent_runs`. To stop follow-ups for a
+  tenant, set `follow_up_sequences.active = false`.
+
+## Connecting HubSpot
+
+1. In HubSpot, an account admin opens Development → Keys → Service keys and creates a key with the
+   scopes `crm.objects.contacts.read`, `crm.objects.contacts.write`, `crm.objects.deals.read`,
+   `crm.objects.deals.write`, `crm.schemas.contacts.write` and `crm.objects.owners.read`.
+   (Legacy private apps can no longer be created.)
+2. `POST /v1/integrations/hubspot` with `{"serviceKey": "pat-na1-…"}`. If the account has several
+   deal pipelines and none is called `default`, the error lists them; send `pipelineId`. The meeting
+   owner is the HubSpot user with your email, else the first user; override with `ownerId`.
+3. Connecting creates the contact property `lead_automation_id` (do not edit it in HubSpot).
+
+| Symptom                               | Likely cause and fix                                                                                                                                                                                                                                         |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Nothing syncs; integration is `error` | HubSpot rejected the key (revoked, expired or a scope missing). Create a new key and connect again. Leads changed meanwhile sync at their next change.                                                                                                       |
+| A sync row is `dead`                  | `outbox.last_error` has HubSpot's message. After repeated temporary failures the job is in the dead-letter list and can be replayed. A permanent error (HubSpot rejected the data) isn't replayable: fix the cause; the lead syncs again at its next change. |
+| A duplicate deal, meeting or note     | A timeout during a create (HubSpot has no idempotency key). Rare; merge or delete it in HubSpot.                                                                                                                                                             |
+
 ## Operations added in later phases
 
 Deployment (Phase 7).

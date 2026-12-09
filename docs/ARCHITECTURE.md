@@ -952,3 +952,35 @@ eventTypeId?}` registers our webhook; `GET /v1/integrations` lists connections w
   Cal.com echoes booking `metadata` in list results as documented.
 - **Not done:** Microsoft 365 calendars; UI for connecting calendars (Phase 6 settings screens;
   the API is ready); follow-up sequences (Phase 5).
+
+## 15. Implementation notes (Phase 5)
+
+- **Staff alerts:** opening a handoff (`openHandoff`) queues a `notify_staff` outbox row in the same
+  transaction; the worker emails the tenant's handoff alert list, or else its owners and admins,
+  with the reason, the latest six messages and a link to the conversation. A handoff resolved
+  before the email goes out is skipped. Staff takeovers don't alert. Crossing 80% of the monthly AI
+  budget sends one alert per month. SMTP has no idempotency key, so a crash between sending and
+  marking the row done can send an alert twice.
+- **Follow-up sequences:** after the AI replies in an active stage (engaged, qualifying, qualified,
+  booking, nurture), the next step of the tenant's active sequence is scheduled as a `follow_up`
+  row (step 1 after a normal reply, step n+1 after follow-up n; delays count from the message just
+  sent). At most one is pending per conversation. A lead message cancels it at ingest; handoff,
+  booking or disqualification clears it. When due, the scheduler re-checks opt-out, staff control,
+  stage and whether the lead replied, then runs an agent turn with trigger `follow_up`: the prompt
+  asks for one short nudge using the step's hint, and quiet hours still apply. The turn marks its
+  step used, so a repeated job never nudges twice. If the lead wrote meanwhile, the turn answers
+  them instead.
+- **WhatsApp follow-ups** outside the 24-hour window are cancelled with a reason: they need an
+  approved template, and template sending isn't built yet (risk R5).
+- **CRM** (ADR-0021): `CrmAdapter` with a mock and HubSpot (API 2026-09, service key). Connect with
+  `POST /v1/integrations/hubspot`. Contacts sync on a new lead, deals on stage changes, meetings on
+  booking, cancelling and rescheduling, and notes on handoffs, all through `crm_upsert` outbox rows.
+  Migration `0004_crm` adds `leads.crm_deal_id` and `appointments.crm_meeting_id`.
+- **Not verified against the live services:** HubSpot calls are tested against fakes built from
+  the docs. Still to check with a real account: the exact scope names a service key needs for notes
+  and meetings (we request contacts, deals, owners and contact-schema scopes; HubSpot documents
+  notes and meetings under the contact scopes), the status and message when a contact with the same
+  email already exists during upsert (we handle 409 or a message mentioning a conflict), and the
+  status when creating a property that already exists (we check first, and accept 409).
+- **Not done:** backfilling leads that existed before HubSpot was connected; other CRMs; editing
+  sequences in the UI (Phase 6; the seed creates one); WhatsApp template follow-ups.
