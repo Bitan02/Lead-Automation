@@ -31,11 +31,10 @@ export async function relayOnce(deps: RelayDeps): Promise<number> {
       .limit(BATCH)
       .for("update", { skipLocked: true });
     if (rows.length === 0) return 0;
-    for (const r of rows) {
-      // Phase 2 handles send_message; CRM and calendar kinds get their queues in Phases 4-5.
-      if (r.kind === "send_message") await deps.producer.dispatch(r.organizationId, r.id);
-    }
-    const ids = rows.filter((r) => r.kind === "send_message").map((r) => r.id);
+    // Messages and staff alerts go to dispatch (which picks the processor by kind).
+    const routable = rows.filter((r) => r.kind === "send_message" || r.kind === "notify_staff");
+    for (const r of routable) await deps.producer.dispatch(r.organizationId, r.id);
+    const ids = routable.map((r) => r.id);
     if (ids.length) {
       await tx.update(s.outbox).set({ status: "dispatched" }).where(inArray(s.outbox.id, ids));
     }

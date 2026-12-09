@@ -3,6 +3,7 @@ import {
   baseEnv,
   cryptoEnv,
   dbEnv,
+  emailEnv,
   loadEnv,
   otelEnv,
   providerEnv,
@@ -18,6 +19,9 @@ export const workerEnvSchema = baseEnv
   .extend(otelEnv.shape)
   .extend(webhookEnv.shape)
   .extend(cryptoEnv.shape)
+  .extend(emailEnv.shape)
+  // Links in staff alerts point at the dashboard.
+  .extend(authEnv.pick({ WEB_ORIGIN: true }).partial().shape)
   // Google OAuth client, shared with sign-in; the worker uses it to refresh calendar tokens.
   .extend(authEnv.pick({ GOOGLE_CLIENT_ID: true, GOOGLE_CLIENT_SECRET: true }).shape)
   .extend({

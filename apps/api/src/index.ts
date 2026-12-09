@@ -1,10 +1,10 @@
+import { createSmtpSender } from "@repo/integrations";
 import { createAuth } from "@repo/auth/server";
 import { createDatabase } from "@repo/db";
 import { Producer } from "@repo/queue";
 import { parseKeyRing } from "@repo/shared/crypto";
 import { createLogger } from "@repo/shared/logger";
 import { Redis } from "ioredis";
-import { createSmtpSender } from "./email";
 import { loadApiEnv } from "./env";
 import { buildServer } from "./server";
 

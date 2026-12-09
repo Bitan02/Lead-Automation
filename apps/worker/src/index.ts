@@ -10,6 +10,8 @@ import { createMessaging } from "./adapters";
 import { wrapProcessor, type Handler } from "./processor";
 import { createAgentAdapters, processAgent } from "./processors/agent";
 import { processDispatch } from "./processors/dispatch";
+import { processStaffNotification } from "./processors/notify";
+import { createSmtpSender } from "@repo/integrations";
 import { processIngest } from "./processors/ingest";
 import { startRelay } from "./processors/relay";
 import { processScheduled, startScheduler } from "./processors/scheduler";
@@ -55,6 +57,12 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
   const messaging = createMessaging(env, db);
   const opts = { connection, logger, concurrency: env.WORKER_CONCURRENCY };
   const agent = createAgentAdapters(env, db, logger);
+  const notifyDeps = {
+    db,
+    logger,
+    sendEmail: createSmtpSender(env.SMTP_URL, env.EMAIL_FROM),
+    webOrigin: env.WEB_ORIGIN,
+  };
   const workers = [
     createWorker<IngestJob>(
       QUEUES.ingest,
@@ -77,7 +85,13 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
       (data, job) => {
         if (!job.data.orgId) throw new FatalError("dispatch job without orgId");
         return processDispatch(
-          { db, logger, adapterFor: messaging.adapterFor, statusCallbackUrl: messaging.statusCallbackUrl },
+          {
+            db,
+            logger,
+            adapterFor: messaging.adapterFor,
+            statusCallbackUrl: messaging.statusCallbackUrl,
+            notifyStaff: (o, id, a) => processStaffNotification(notifyDeps, o, id, a),
+          },
           job.data.orgId,
           data.outboxId,
           { isLast: isLastAttempt(job) },

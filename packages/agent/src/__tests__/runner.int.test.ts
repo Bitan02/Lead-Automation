@@ -561,3 +561,66 @@ describe("pre-LLM guards and concurrency", () => {
     expect(obs).toHaveLength(0);
   });
 });
+
+describe("staff alerts from the agent", () => {
+  const alerts = (key: string) =>
+    m((tx) => tx.select().from(s.outbox).where(eq(s.outbox.idempotencyKey, key)));
+
+  it("a handoff queues an email alert in the same transaction", async () => {
+    const { convId } = await conversation({ messages: ["I want to speak to a real person please"] });
+    const r = await run(deps(), convId);
+    expect(r.outcome).toBe("handoff");
+    const [h] = await m((tx) => tx.select().from(s.handoffs).where(eq(s.handoffs.conversationId, convId)));
+    expect(await alerts(`notify:handoff:${h!.id}`)).toHaveLength(1);
+  });
+
+  it("crossing 80% of the monthly AI budget alerts the owner once", async () => {
+    const period = NOW.toISOString().slice(0, 7);
+    const [org] = await m((tx) => tx.select().from(s.organizations).where(eq(s.organizations.id, orgId)));
+    const priced: LlmProvider = {
+      name: "priced",
+      model: "priced",
+      async complete(req) {
+        const res = await new MockLlm().complete(req);
+        return { ...res, usage: { ...res.usage, costMicros: 60_000 } };
+      },
+    };
+    await m(async (tx) => {
+      await tx
+        .update(s.organizations)
+        .set({ monthlyLlmBudgetCents: 100 })
+        .where(eq(s.organizations.id, orgId)); // $1
+      await tx
+        .insert(s.usageLedger)
+        .values({ organizationId: orgId, period, llmCostMicros: 700_000, llmRuns: 1 })
+        .onConflictDoUpdate({
+          target: [s.usageLedger.organizationId, s.usageLedger.period],
+          set: { llmCostMicros: 700_000 },
+        });
+    });
+    try {
+      const key = `notify:budget80:${orgId}:${period}`;
+      const a = await conversation({ messages: ["hi, looking to buy"] });
+      await run(deps(priced), a.convId);
+      const b = await conversation({ messages: ["hello there"] });
+      await run(deps(priced), b.convId);
+      const c = await conversation({ messages: ["hey"] });
+      await run(deps(priced), c.convId);
+      const [ledger] = await m((tx) =>
+        tx.select().from(s.usageLedger).where(eq(s.usageLedger.period, period)),
+      );
+      expect(ledger!.llmCostMicros).toBeGreaterThanOrEqual(800_000);
+      const rows = await alerts(key);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.payload).toEqual({ event: "budget", percent: 80, period });
+    } finally {
+      await m(async (tx) => {
+        await tx
+          .update(s.organizations)
+          .set({ monthlyLlmBudgetCents: org!.monthlyLlmBudgetCents })
+          .where(eq(s.organizations.id, orgId));
+        await tx.update(s.usageLedger).set({ llmCostMicros: 0 }).where(eq(s.usageLedger.period, period));
+      });
+    }
+  });
+});

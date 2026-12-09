@@ -13,3 +13,4 @@ export * from "./calendar/types";
 export * from "./calendar/mock";
 export * from "./calendar/google";
 export * from "./calendar/calcom";
+export * from "./email/smtp";

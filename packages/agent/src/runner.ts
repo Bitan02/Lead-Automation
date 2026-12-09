@@ -10,6 +10,9 @@ import {
   sql,
   type Database,
   type TenantTx,
+  openHandoff,
+  queueOutboxJob,
+  type StaffNotification,
 } from "@repo/db";
 import type { CalendarAdapter } from "@repo/integrations";
 import type { AgentTrigger, Producer } from "@repo/queue";
@@ -297,6 +300,7 @@ async function turn(
     guardrails.push({ check: "budget", result: "exceeded" });
     ctx.handoff = { reason: "budget", detail: "Monthly AI budget reached" };
     return finish(deps, tx, input, now, {
+      budgetCents: org.monthlyLlmBudgetCents,
       ctx,
       runId,
       stateBefore,
@@ -529,6 +533,7 @@ async function turn(
   }
 
   return finish(deps, tx, input, now, {
+    budgetCents: org.monthlyLlmBudgetCents,
     ctx,
     runId,
     stateBefore,
@@ -602,6 +607,8 @@ function toTranscript(rows: Array<{ direction: "in" | "out"; author: string; bod
 
 interface FinishArgs {
   ctx: ToolContext;
+  /** The tenant's monthly AI budget (for the 80% alert). */
+  budgetCents: number;
   runId: string;
   stateBefore: ConversationState;
   unprocessed: Array<{ id: string }>;
@@ -708,7 +715,7 @@ async function finish(
 
   const handoff = outcome !== "skipped" ? ctx.handoff : undefined;
   if (handoff) {
-    await tx.insert(s.handoffs).values({
+    await openHandoff(tx, {
       organizationId: input.orgId,
       conversationId: conv.id,
       reason: handoff.reason,
@@ -765,7 +772,7 @@ async function finish(
     );
   }
   const period = now.toISOString().slice(0, 7);
-  await tx
+  const [spent] = await tx
     .insert(s.usageLedger)
     .values({ organizationId: input.orgId, period, llmCostMicros: a.usage.costMicros, llmRuns: 1 })
     .onConflictDoUpdate({
@@ -774,7 +781,24 @@ async function finish(
         llmCostMicros: sql`${s.usageLedger.llmCostMicros} + ${a.usage.costMicros}`,
         llmRuns: sql`${s.usageLedger.llmRuns} + 1`,
       },
+    })
+    .returning({ spent: s.usageLedger.llmCostMicros });
+  // Tell the owner once per month when 80% of the AI budget is used (at 100% the agent hands off).
+  const budgetMicros = a.budgetCents * 10_000;
+  if (
+    budgetMicros > 0 &&
+    spent &&
+    spent.spent >= budgetMicros * 0.8 &&
+    spent.spent - a.usage.costMicros < budgetMicros * 0.8
+  ) {
+    const payload: StaffNotification = { event: "budget", percent: 80, period };
+    await queueOutboxJob(tx, {
+      organizationId: input.orgId,
+      kind: "notify_staff",
+      payload,
+      idempotencyKey: `notify:budget80:${input.orgId}:${period}`,
     });
+  }
 
   deps.logger.info(
     {

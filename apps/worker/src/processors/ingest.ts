@@ -2,6 +2,7 @@ import {
   and,
   eq,
   inArray,
+  openHandoff,
   queueOutboundMessage,
   schema as s,
   sql,
@@ -363,7 +364,7 @@ async function handleNewLead(
     }
     const phoneWithoutConsent = channel !== "email" && !consented;
     if (phoneWithoutConsent) {
-      await tx.insert(s.handoffs).values({
+      await openHandoff(tx, {
         organizationId: orgId,
         conversationId: conv.id,
         reason: "unanswerable",

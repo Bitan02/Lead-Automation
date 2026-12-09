@@ -14,9 +14,11 @@
   "dependencies": {
     "@repo/shared": "workspace:*",
     "libphonenumber-js": "^1.13.18",
+    "nodemailer": "^10.6.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/nodemailer": "^8.0.2",
     "vitest": "^5.1.2"
   }
 }

@@ -36,6 +36,12 @@ export const authEnv = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional(),
 });
 
+/** Platform email (auth links, staff alerts). Local: Mailpit. */
+export const emailEnv = z.object({
+  SMTP_URL: z.string().default("smtp://localhost:51025"),
+  EMAIL_FROM: z.string().default("Lead Automation <no-reply@localhost>"),
+});
+
 export const cryptoEnv = z.object({
   /** Comma-separated `version:base64key` pairs, each key 32 bytes. e.g. `1:abc...=,2:def...=` */
   ENCRYPTION_KEYS: z.string().min(1),
