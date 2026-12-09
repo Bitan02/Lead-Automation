@@ -1191,3 +1191,181 @@ describe("dashboard: leads, reasoning, analytics and live events", () => {
     b.close();
   });
 });
+
+describe("privacy: lead export and erase", () => {
+  let A: Awaited<ReturnType<typeof signUpWithOrg>>;
+  let leadId: string;
+  let otherLeadId: string;
+  let convId: string;
+  const m = <T>(fn: Parameters<typeof withMigrator<T>>[1]) => withMigrator(tdb.migratorUrl, fn);
+
+  beforeAll(async () => {
+    A = await signUpWithOrg("Privacy Co", "privacy-co");
+    const [lead] = await m((tx) =>
+      tx
+        .insert(schema.leads)
+        .values({ organizationId: A.orgId, name: "Erin Erase", phone: "+14155550123", fields: { budget: 5 } })
+        .returning(),
+    );
+    leadId = lead!.id;
+    const [other] = await m((tx) =>
+      tx
+        .insert(schema.leads)
+        .values({ organizationId: A.orgId, name: "Kim Keep", phone: "+14155550999" })
+        .returning(),
+    );
+    otherLeadId = other!.id;
+    const [conv] = await m((tx) =>
+      tx.insert(schema.conversations).values({ organizationId: A.orgId, leadId, channel: "sms" }).returning(),
+    );
+    convId = conv!.id;
+    const [msg] = await m((tx) =>
+      tx
+        .insert(schema.messages)
+        .values([
+          {
+            organizationId: A.orgId,
+            conversationId: convId,
+            direction: "in",
+            channel: "sms",
+            author: "lead",
+            body: "hello, my address is 1 Main St",
+            status: "received",
+          },
+          {
+            organizationId: A.orgId,
+            conversationId: convId,
+            direction: "out",
+            channel: "sms",
+            author: "ai",
+            body: "Thanks Erin!",
+            status: "queued",
+          },
+        ])
+        .returning(),
+    );
+    await m(async (tx) => {
+      await tx
+        .insert(schema.handoffs)
+        .values({ organizationId: A.orgId, conversationId: convId, reason: "anger" });
+      await tx.insert(schema.consentRecords).values({
+        organizationId: A.orgId,
+        leadId,
+        channel: "sms",
+        action: "granted",
+        source: "web form",
+      });
+      await tx.insert(schema.outbox).values([
+        {
+          organizationId: A.orgId,
+          kind: "send_message",
+          payload: { messageId: msg!.id },
+          idempotencyKey: `test:erase:${msg!.id}`,
+        },
+        {
+          organizationId: A.orgId,
+          kind: "crm_upsert",
+          payload: { leadId: otherLeadId },
+          idempotencyKey: `test:keep:${otherLeadId}`,
+        },
+      ]);
+      await tx.insert(schema.webhookEvents).values([
+        {
+          organizationId: A.orgId,
+          provider: "mock",
+          providerEventId: "erase-1",
+          payload: { from: "+14155550123", body: "hello, my address is 1 Main St" },
+        },
+        {
+          organizationId: A.orgId,
+          provider: "mock",
+          providerEventId: "keep-1",
+          payload: { from: "+14155550999" },
+        },
+      ]);
+      await tx.insert(schema.mockMessages).values({
+        organizationId: A.orgId,
+        providerId: "mock-1",
+        idempotencyKey: "k1",
+        channel: "sms",
+        to: "+14155550123",
+        from: "+15125550100",
+        body: "Thanks Erin!",
+      });
+    });
+  });
+
+  it("exports everything about the lead as a download", async () => {
+    const res = await A.client.req("GET", `/v1/leads/${leadId}/export`);
+    expect(res.status).toBe(200);
+    expect(res.raw.headers["content-disposition"]).toContain(`lead-${leadId}.json`);
+    const body = res.json();
+    expect(body.lead).toMatchObject({ name: "Erin Erase", phone: "+14155550123", answers: { budget: 5 } });
+    expect(body.consent).toHaveLength(1);
+    expect(body.conversations[0].messages.map((x: { body: string }) => x.body)).toEqual([
+      "hello, my address is 1 Main St",
+      "Thanks Erin!",
+    ]);
+    expect(body.conversations[0].handoffs[0].reason).toBe("anger");
+  });
+
+  it("agent_viewer may neither export nor erase; another tenant sees 404", async () => {
+    const viewer = new Client(app);
+    const signup = await viewer.req("POST", "/api/auth/sign-up/email", {
+      name: "Pat Viewer",
+      email: "pat-viewer@example.test",
+      password: "correct-horse-battery",
+    });
+    await m((tx) =>
+      tx
+        .insert(schema.memberships)
+        .values({ organizationId: A.orgId, userId: signup.json().user.id, role: "agent_viewer" }),
+    );
+    await viewer.req("POST", "/api/auth/organization/set-active", { organizationId: A.orgId });
+    expect((await viewer.req("GET", `/v1/leads/${leadId}/export`)).status).toBe(403);
+    expect((await viewer.req("DELETE", `/v1/leads/${leadId}`)).status).toBe(403);
+
+    const B = await signUpWithOrg("Nosy Co", "nosy-co");
+    expect((await B.client.req("GET", `/v1/leads/${leadId}/export`)).status).toBe(404);
+    expect((await B.client.req("DELETE", `/v1/leads/${leadId}`)).status).toBe(404);
+  });
+
+  it("erases the lead, their history, pending sends and raw webhooks, and keeps others", async () => {
+    const res = await A.client.req("DELETE", `/v1/leads/${leadId}`);
+    expect(res.status).toBe(200);
+    expect(res.json().removed).toMatchObject({
+      conversations: 1,
+      messages: 2,
+      outbox: 1,
+      webhookEvents: 1,
+      mockMessages: 1,
+    });
+    const left = await m(async (tx) => ({
+      leads: (
+        await tx
+          .select({ id: schema.leads.id })
+          .from(schema.leads)
+          .where(eq(schema.leads.organizationId, A.orgId))
+      ).map((r) => r.id),
+      messages: await tx.select().from(schema.messages).where(eq(schema.messages.conversationId, convId)),
+      consent: await tx.select().from(schema.consentRecords).where(eq(schema.consentRecords.leadId, leadId)),
+      outbox: (await tx.select().from(schema.outbox).where(eq(schema.outbox.organizationId, A.orgId))).map(
+        (r) => r.idempotencyKey,
+      ),
+      webhooks: (
+        await tx.select().from(schema.webhookEvents).where(eq(schema.webhookEvents.organizationId, A.orgId))
+      ).map((r) => r.providerEventId),
+      audit: await tx.select().from(schema.auditLog).where(eq(schema.auditLog.targetId, leadId)),
+    }));
+    expect(left.leads).toEqual([otherLeadId]);
+    expect(left.messages).toEqual([]);
+    expect(left.consent).toEqual([]);
+    expect(left.outbox).toEqual([`test:keep:${otherLeadId}`]);
+    expect(left.webhooks).toEqual(["keep-1"]);
+    const erased = left.audit.find((a) => a.action === "lead.erased")!;
+    expect(erased).toBeDefined();
+    expect(JSON.stringify(erased)).not.toContain("Erin");
+    expect(JSON.stringify(erased)).not.toContain("+14155550123");
+    expect((await A.client.req("GET", `/v1/leads/${leadId}`)).status).toBe(404);
+  });
+});

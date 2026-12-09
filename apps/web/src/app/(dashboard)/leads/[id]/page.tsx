@@ -1,12 +1,15 @@
 "use client";
-import { ArrowLeft, Calendar, MessageSquare } from "lucide-react";
+import { ArrowLeft, Calendar, Download, MessageSquare, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { use } from "react";
+import { useRouter } from "next/navigation";
+import { use, useState } from "react";
+import { can, useMe } from "@/components/me-context";
 import { PageHeader, Skeleton } from "@/components/page";
 import { StageBadge } from "@/components/stage-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { errorMessage, send } from "@/lib/api";
 import { ago, dateTime, leadName } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
 import type { LeadDetail } from "@/lib/types";
@@ -41,6 +44,7 @@ export default function LeadPage({ params }: { params: Promise<{ id: string }> }
         </Link>
       </Button>
       <PageHeader
+        actions={<PrivacyActions id={lead.id} name={leadName(lead)} />}
         title={leadName(lead)}
         description={
           <span className="flex flex-wrap items-center gap-2">
@@ -144,6 +148,52 @@ export default function LeadPage({ params }: { params: Promise<{ id: string }> }
           </CardContent>
         </Card>
       </div>
+    </div>
+  );
+}
+
+/** Data-subject requests: download everything we hold, or erase it (owners and admins). */
+function PrivacyActions({ id, name }: { id: string; name: string }) {
+  const { me } = useMe();
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!can(me.role, "admin")) return null;
+  const erase = async () => {
+    const typed = window.prompt(
+      `Erase ${name}? This permanently deletes the lead, their messages, appointments and AI history here. ` +
+        `It can't be undone, and it doesn't delete copies in your CRM, calendar or messaging provider.
+
+Type ERASE to confirm.`,
+    );
+    if (typed !== "ERASE") return;
+    setBusy(true);
+    setError(null);
+    try {
+      await send("DELETE", `/v1/leads/${id}`);
+      router.replace("/leads");
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex gap-2">
+        <Button asChild variant="outline" size="sm">
+          <a href={`/v1/leads/${id}/export`} download>
+            <Download className="size-4" aria-hidden /> Export data
+          </a>
+        </Button>
+        <Button variant="outline" size="sm" disabled={busy} onClick={erase} className="text-destructive">
+          <Trash2 className="size-4" aria-hidden /> {busy ? "Erasing…" : "Erase lead"}
+        </Button>
+      </div>
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
