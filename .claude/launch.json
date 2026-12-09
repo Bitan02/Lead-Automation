@@ -12,6 +12,13 @@
       "runtimeExecutable": "corepack",
       "runtimeArgs": ["pnpm", "--filter", "@repo/web", "dev"],
       "port": 3000
+    },
+    {
+      "name": "worker",
+      "runtimeExecutable": "corepack",
+      "runtimeArgs": ["pnpm", "--filter", "@repo/worker", "dev"],
+      "port": 4100,
+      "url": "http://localhost:4100"
     }
   ]
 }
