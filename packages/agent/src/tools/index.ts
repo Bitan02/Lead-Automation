@@ -1,5 +1,15 @@
 import { createHash } from "node:crypto";
-import { and, eq, getPgError, inArray, PG, schema as s, sql } from "@repo/db";
+import {
+  and,
+  cancelScheduledFor,
+  eq,
+  getPgError,
+  inArray,
+  PG,
+  scheduleReminders,
+  schema as s,
+  sql,
+} from "@repo/db";
 import { z } from "zod";
 import { computeSlots, isValidZone, type Slot } from "../slots";
 import { nextState, type ToolName } from "../state-machine";
@@ -401,11 +411,17 @@ async function book(ctx: ToolContext, slotId: string, mode: "book" | "reschedule
     .update(s.appointments)
     .set({ status: "confirmed", providerEventId: ev.eventId })
     .where(eq(s.appointments.id, appointmentId));
+  await scheduleReminders(
+    ctx.tx,
+    { organizationId: ctx.orgId, appointmentId, conversationId: ctx.conversation.id, startsAt: start },
+    ctx.now,
+  );
   if (existing) {
     await ctx.tx
       .update(s.appointments)
       .set({ status: "rescheduled" })
       .where(eq(s.appointments.id, existing.id));
+    await cancelScheduledFor(ctx.tx, existing.id);
     if (existing.providerEventId)
       await ctx.calendar.cancelEvent(existing.calendarKey, existing.providerEventId);
   }
@@ -455,6 +471,7 @@ const cancelAppointment: ToolDef<{ reason?: string }> = {
       .update(s.appointments)
       .set({ status: "cancelled", cancelReason: reason ?? "lead request" })
       .where(eq(s.appointments.id, appt.id));
+    await cancelScheduledFor(ctx.tx, appt.id);
     if (appt.providerEventId) await ctx.calendar.cancelEvent(appt.calendarKey, appt.providerEventId);
     const to = nextState(ctx.state, "cancelled");
     if (to) {

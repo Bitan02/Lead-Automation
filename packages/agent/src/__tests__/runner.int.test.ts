@@ -212,6 +212,33 @@ describe("qualify and book", () => {
     expect(appts[0]!.providerEventId).toBe(cal.eventsOn("mock:agent")[0]!.id);
   });
 
+  it("booking schedules the 24 h and 1 h reminders; cancelling cancels them", async () => {
+    const { convId, leadId } = await conversation({
+      state: "QUALIFIED",
+      fields: { intent: "buy", area: "Austin", budget_usd: 500000, timeline: "0-3 months" },
+      messages: ["let's talk"],
+    });
+    const cal = new MockCalendar();
+    await run(deps(new MockLlm(), cal), convId);
+    await say(convId, "third one"); // Wed 9:00, far enough ahead for both reminders
+    await run(deps(new MockLlm(), cal), convId);
+    const [appt] = await m((tx) => tx.select().from(s.appointments).where(eq(s.appointments.leadId, leadId)));
+    const jobs = await m((tx) =>
+      tx.select().from(s.scheduledJobs).where(eq(s.scheduledJobs.appointmentId, appt!.id)),
+    );
+    expect(jobs.map((j) => [j.kind, j.status, j.runAt.getTime() - appt!.startsAt.getTime()]).sort()).toEqual([
+      ["reminder_1h", "scheduled", -3_600_000],
+      ["reminder_24h", "scheduled", -86_400_000],
+    ]);
+    await say(convId, "please cancel my appointment");
+    const r = await run(deps(new MockLlm(), cal), convId);
+    expect(r.toolCalls!.map((t) => t.name)).toContain("cancel_appointment");
+    const after = await m((tx) =>
+      tx.select().from(s.scheduledJobs).where(eq(s.scheduledJobs.appointmentId, appt!.id)),
+    );
+    expect(after.every((j) => j.status === "cancelled")).toBe(true);
+  });
+
   it("offers alternatives when the slot was taken on the calendar after it was offered", async () => {
     const cal = new MockCalendar();
     const d = deps(new MockLlm(), cal);

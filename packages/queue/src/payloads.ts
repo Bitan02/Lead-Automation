@@ -13,3 +13,7 @@ export interface AgentJob {
 export interface DispatchJob {
   outboxId: string;
 }
+
+export interface ScheduledJob {
+  scheduledJobId: string;
+}

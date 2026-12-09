@@ -1,7 +1,7 @@
 import { injectTraceContext } from "@repo/observability";
 import { Queue } from "bullmq";
 import type { Redis } from "ioredis";
-import type { AgentJob, AgentTrigger, DispatchJob, IngestJob } from "./payloads";
+import type { AgentJob, AgentTrigger, DispatchJob, IngestJob, ScheduledJob } from "./payloads";
 import { defaultJobOptions, QUEUES, type JobEnvelope, type QueueName } from "./queues";
 
 /** Quiet period that merges a burst of inbound messages into one agent run (ADR-0006). */
@@ -51,6 +51,20 @@ export class Producer {
     await this.queue(QUEUES.dispatch).add("dispatch", this.envelope<DispatchJob>({ outboxId }, orgId), {
       jobId: outboxId,
     });
+  }
+
+  /**
+   * jobId = row id + run time: the sweeper can re-enqueue a row without running it twice, and a
+   * row moved to a later time (e.g. waiting out quiet hours) gets a fresh job.
+   */
+  async scheduled(orgId: string, scheduledJobId: string, runAt: Date) {
+    await this.queue(QUEUES.scheduler).add(
+      "scheduled",
+      this.envelope<ScheduledJob>({ scheduledJobId }, orgId),
+      {
+        jobId: `sched-${scheduledJobId}-${runAt.getTime()}`,
+      },
+    );
   }
 
   async close() {

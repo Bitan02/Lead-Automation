@@ -1,5 +1,5 @@
 import { createDatabase } from "@repo/db";
-import { Producer, type AgentJob, type DispatchJob, type IngestJob } from "@repo/queue";
+import { Producer, type AgentJob, type DispatchJob, type IngestJob, type ScheduledJob } from "@repo/queue";
 import { FatalError } from "@repo/shared";
 import { createLogger, type Logger } from "@repo/shared/logger";
 import { Queue, Worker } from "bullmq";
@@ -12,6 +12,7 @@ import { createAgentAdapters, processAgent } from "./processors/agent";
 import { processDispatch } from "./processors/dispatch";
 import { processIngest } from "./processors/ingest";
 import { startRelay } from "./processors/relay";
+import { processScheduled, startScheduler } from "./processors/scheduler";
 import { defaultJobOptions, jitterBackoff, QUEUES, type QueueName } from "@repo/queue";
 
 export { QUEUES, defaultJobOptions, jitterBackoff, type JobEnvelope } from "@repo/queue";
@@ -100,6 +101,14 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
       },
       { ...opts, concurrency: env.AGENT_CONCURRENCY },
     ),
+    createWorker<ScheduledJob>(
+      QUEUES.scheduler,
+      (data, job) => {
+        if (!job.data.orgId) throw new FatalError("scheduled job without orgId");
+        return processScheduled({ db, producer, logger }, job.data.orgId, data.scheduledJobId);
+      },
+      opts,
+    ),
     createWorker<{ at: string }>(
       QUEUES.heartbeat,
       async (data) => {
@@ -109,6 +118,7 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
     ),
   ];
   const stopRelay = await startRelay({ db, producer, logger });
+  const stopScheduler = startScheduler({ db, producer, logger });
   for (const w of workers) {
     w.on("error", (err) => logger.error({ err }, "worker error"));
   }
@@ -122,6 +132,7 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
   const stop = async () => {
     // Finish in-flight jobs before exiting; BullMQ re-queues anything that doesn't finish.
     await stopRelay();
+    await stopScheduler();
     await Promise.allSettled(workers.map((w) => w.close()));
     await producer.close();
     await Promise.allSettled(queues.map((q) => q.close()));
