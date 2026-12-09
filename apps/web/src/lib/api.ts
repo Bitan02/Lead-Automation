@@ -13,7 +13,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
     credentials: "same-origin",
-    headers: { "content-type": "application/json", ...init?.headers },
+    headers: { ...(init?.body ? { "content-type": "application/json" } : {}), ...init?.headers },
   });
   const body = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) {
@@ -25,3 +25,12 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   }
   return body as T;
 }
+
+export const send = <T>(
+  method: "POST" | "PUT" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown,
+  headers?: Record<string, string>,
+) => api<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers });
+
+export const errorMessage = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong");

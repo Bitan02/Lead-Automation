@@ -12,4 +12,14 @@ export function proxy(request: NextRequest) {
   return NextResponse.next();
 }
 
-export const config = { matcher: ["/dashboard/:path*", "/select-org"] };
+export const config = {
+  matcher: [
+    "/dashboard/:path*",
+    "/inbox/:path*",
+    "/leads/:path*",
+    "/settings/:path*",
+    "/admin/:path*",
+    "/onboarding/:path*",
+    "/select-org",
+  ],
+};
