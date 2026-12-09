@@ -41,6 +41,13 @@ pnpm lint
 pnpm typecheck
 ```
 
+End-to-end tests (Playwright) run against the running stack (`pnpm dev` after migrate and seed).
+Locally they use an installed browser; CI installs Chromium:
+
+```powershell
+$env:E2E_CHANNEL = "msedge"; pnpm --filter @repo/e2e e2e
+```
+
 ## Database roles
 
 | Role         | Used by                                                     | Row-level security                    |
@@ -65,7 +72,8 @@ Integration secrets use envelope encryption (`packages/shared/src/crypto.ts`). M
 `ENCRYPTION_KEYS` (`version:base64key`, comma separated) and `ENCRYPTION_ACTIVE_KEY_VERSION`.
 
 Rotation: add the new key (`1:old,2:new`), set the active version to 2, deploy, run the re-wrap job
-(Phase 7 adds `pnpm keys:rewrap`), then remove the old key.
+(`pnpm keys:rewrap`, as migrator; it re-encrypts only the data keys and is safe to re-run), then
+remove the old key.
 
 ## Troubleshooting
 
@@ -282,6 +290,62 @@ type; the booking rule's working hours are not used.
 - **Trace links:** set `NEXT_PUBLIC_TRACE_URL` (e.g. `http://localhost:16686/trace/{traceId}`) at
   build time.
 
-## Operations added in later phases
+## Deployment (free hosting, ADR-0016)
 
-Deployment (Phase 7).
+Web on Vercel; API + worker as one container on Northflank; Redis as a second Northflank service;
+Postgres 18 as a Northflank addon. Recheck the free-tier terms first; they change.
+
+1. **Secrets.** Generate them locally and keep them only in the hosts' secret settings:
+   `openssl rand -base64 32` for `BETTER_AUTH_SECRET` and for each `ENCRYPTION_KEYS` entry
+   (`1:<key>`), and three strong database passwords.
+2. **Postgres addon** (version 18). With the admin connection string from Northflank:
+   `psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -v migrator_pw="'…'" -v app_user_pw="'…'" -v app_system_pw="'…'" -f packages/db/sql/production-roles.sql`.
+   Build `DATABASE_MIGRATOR_URL`, `DATABASE_URL` (app_user) and `DATABASE_SYSTEM_URL` (app_system)
+   from the addon's host, port and database name. Use the direct connection, not a pooler (`LISTEN`).
+3. **Redis service:** image `redis:7.4-alpine`, command
+   `redis-server --maxmemory-policy noeviction --appendonly yes`, private port 6379, a volume on
+   `/data` if available. `REDIS_URL=redis://<service-name>:6379`.
+4. **Server service:** build from this repo's `Dockerfile`, public port 4000, health check path
+   `/readyz`. Environment: everything in `.env.example` that is not web-only, plus
+   `NODE_ENV=production`, `RUN_MIGRATIONS=true`, `WEB_ORIGIN` and `BETTER_AUTH_URL` = the Vercel URL,
+   `PUBLIC_API_URL` = this service's public URL (provider webhooks point here), real provider keys,
+   `LLM_PROVIDER`/`LLM_MODEL`/`LLM_API_KEY`. For a public demo only: `SEED_DEMO_TENANT=true` and a
+   long `SEED_OWNER_PASSWORD`. `MOCK_WEBHOOKS_ENABLED` and API docs stay off in production.
+5. **Vercel:** import the repo, root directory `apps/web` (`vercel.json` installs and builds from
+   the monorepo root). Environment: `API_INTERNAL_URL` = the server's public URL,
+   `NEXT_PUBLIC_API_URL` = the Vercel URL. Deploy, then sign up or sign in.
+6. **Check:** `curl https://<server>/readyz` returns 200; the inbox shows "Live"; the sandbox chat
+   gets a reply. Provider webhooks (Twilio, Resend) go to `https://<server>/webhooks/...`.
+
+**Running it locally the same way:** `pnpm --filter @repo/server build`, then from `apps/server`:
+`RUN_MIGRATIONS=true MIGRATIONS_DIR=../../packages/db/drizzle node --env-file=../../.env dist/main.js`.
+Or `docker build -t lead-automation-server .` and `docker run --env-file .env -p 4000:4000 …`
+(inside Docker, `localhost` database and Redis URLs need `host.docker.internal`).
+
+**Backups:** free plans have no backups to rely on. Run
+`pg_dump "$DATABASE_MIGRATOR_URL" -Fc -f leads-$(date +%F).dump` on a schedule and keep the files
+off the host. Restore with `pg_restore -d <url> --no-owner --role=migrator <file>`.
+
+## Privacy requests (GDPR)
+
+- **Export:** a lead's page, Privacy, "Export data" (owner and admin only), or
+  `GET /v1/leads/:id/export`. JSON with the lead, consent, conversations, messages, handoffs and
+  appointments. Each export is written to the audit log (`lead.exported`).
+- **Erase:** "Erase lead" (type ERASE to confirm), or `DELETE /v1/leads/:id`. Deletes the lead and
+  everything that cascades from it, plus pending outbox jobs, stored webhook payloads and mock
+  messages that mention them. The audit row (`lead.erased`) keeps only counts.
+- **Not covered, do these by hand:** copies in the CRM (HubSpot contact), calendar events, and the
+  messaging provider's logs (Twilio, Resend). A later message from the same number or email creates
+  a new lead; there is no suppression list yet. Traces (if `OTEL_ENABLED`) may hold message text
+  until the trace store expires them.
+
+## Security checks
+
+- `pnpm audit --audit-level moderate` runs in CI. Dev-only advisories are patched with
+  `pnpm.overrides` in `pnpm-workspace.yaml`; remove an override once the parent package ships the
+  fix.
+- Every `/v1` route must declare a permission. The authorization matrix test in
+  `apps/api/src/__tests__/api.int.test.ts` calls every route as anonymous, as a user with no
+  organization and as `agent_viewer`, and fails if a new route is unguarded.
+- Web security headers (CSP, HSTS, frame-ancestors) are set in `apps/web/next.config.ts`. The CSP
+  still allows inline scripts (Next.js needs them without nonces); tightening it is a known follow-up.

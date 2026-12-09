@@ -5,13 +5,12 @@
  * Demo sign-in (LOCAL DEV ONLY): owner@acme-realty.test / the SEED_OWNER_PASSWORD env var,
  * default `acme-demo-password`.
  */
-import { fileURLToPath } from "node:url";
 import { hashPassword } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { newId } from "@repo/shared";
-import { encryptSecret, parseKeyRing, type KeyRing } from "@repo/shared/crypto";
+import { encryptSecret, type KeyRing } from "@repo/shared/crypto";
 import * as s from "./schema";
 
 export interface SeedOptions {
@@ -236,27 +235,4 @@ export async function seed(
   } finally {
     await client.end({ timeout: 5 });
   }
-}
-
-const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
-if (isMain) {
-  const url = process.env.DATABASE_MIGRATOR_URL;
-  if (!url) {
-    process.stderr.write("DATABASE_MIGRATOR_URL is required\n");
-    process.exit(1);
-  }
-  const keys = process.env.ENCRYPTION_KEYS;
-  const active = Number(process.env.ENCRYPTION_ACTIVE_KEY_VERSION ?? "1");
-  seed(url, {
-    ownerPassword: process.env.SEED_OWNER_PASSWORD || undefined,
-    // Demo Zapier source secret, so the signed lead webhook can be tried locally (see RUNBOOK).
-    webhookSecret: keys
-      ? { secret: "acme-zapier-demo-secret", keyRing: parseKeyRing(keys, active) }
-      : undefined,
-  })
-    .then(({ orgId }) => process.stdout.write(`seeded Acme Realty (${orgId})\n`))
-    .catch((err: unknown) => {
-      process.stderr.write(`seed failed: ${err instanceof Error ? err.message : String(err)}\n`);
-      process.exit(1);
-    });
 }

@@ -26,11 +26,17 @@ export function SandboxChat({ showReasoning = true }: { showReasoning?: boolean 
       .catch((err) => setError(errorMessage(err)));
   }, []);
 
-  useInboxEvents((e) => {
-    if (e.conversationId !== convId) return;
-    void thread.reload();
-    if (e.kinds.includes("agent_runs")) void runs.reload();
-  });
+  useInboxEvents(
+    (e) => {
+      if (e.conversationId !== convId) return;
+      void thread.reload();
+      if (e.kinds.includes("agent_runs")) void runs.reload();
+    },
+    () => {
+      void thread.reload();
+      void runs.reload();
+    },
+  );
 
   const waiting =
     thread.data?.messages.length && thread.data.messages[thread.data.messages.length - 1]!.direction === "in";

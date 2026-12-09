@@ -34,20 +34,23 @@ export function InboxView({ selectedId }: { selectedId?: string }) {
 
   // Coalesce bursts of events into one list refresh.
   const listTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const live = useInboxEvents((e) => {
-    clearTimeout(listTimer.current);
-    listTimer.current = setTimeout(() => void list.reload(), 300);
-    if (e.conversationId === selectedId) {
-      void thread.reload();
-      if (e.kinds.includes("agent_runs")) void runs.reload();
-    }
-  });
+  const live = useInboxEvents(
+    (e) => {
+      clearTimeout(listTimer.current);
+      listTimer.current = setTimeout(() => void list.reload(), 300);
+      if (e.conversationId === selectedId) {
+        void thread.reload();
+        if (e.kinds.includes("agent_runs")) void runs.reload();
+      }
+    },
+    () => refreshSelected(),
+  );
 
-  const refreshSelected = () => {
+  function refreshSelected() {
     void thread.reload();
     void runs.reload();
     void list.reload();
-  };
+  }
 
   return (
     <div className="-mx-4 -my-6 flex h-[calc(100vh-3.5rem)] lg:-mx-8 lg:h-screen">

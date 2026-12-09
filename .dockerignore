@@ -1,0 +1,15 @@
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+**/coverage
+**/*.log
+**/test-results
+**/playwright-report
+packages/agent/evals/results
+.git
+.github
+.env
+.env.*
+!.env.example
+docs

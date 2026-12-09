@@ -123,3 +123,26 @@ jobs:
             tools/e2e/playwright-report
             tools/e2e/test-results
             *.log
+
+  docker:
+    name: Server image builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build apps/server image (not pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: lead-automation-server:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Image starts and fails fast without configuration
+        run: |
+          set +e
+          out=$(docker run --rm lead-automation-server:ci 2>&1); code=$?
+          echo "$out" | tail -5
+          test $code -ne 0 && echo "$out" | grep -qi "DATABASE_URL"

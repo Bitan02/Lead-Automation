@@ -41,24 +41,55 @@ export interface ChangeEvent {
 /**
  * Live inbox updates over Server-Sent Events (GET /v1/events). The browser reconnects on its own;
  * `connected` drives the "Live" indicator. Each event names a conversation to re-fetch.
+ * Events sent while disconnected are lost (proxies such as Vercel's may cut long streams), so
+ * `onReconnect` runs after every reconnect for the caller to re-fetch what it shows.
  */
-export function useInboxEvents(onChange: (e: ChangeEvent) => void) {
+export function useInboxEvents(onChange: (e: ChangeEvent) => void, onReconnect?: () => void) {
   const [connected, setConnected] = useState(false);
   const handler = useRef(onChange);
   handler.current = onChange;
+  const resync = useRef(onReconnect);
+  resync.current = onReconnect;
 
   useEffect(() => {
-    const es = new EventSource("/v1/events");
-    es.onopen = () => setConnected(true);
-    es.onerror = () => setConnected(false);
-    es.addEventListener("change", (ev) => {
-      try {
-        handler.current(JSON.parse((ev as MessageEvent<string>).data) as ChangeEvent);
-      } catch {
-        /* ignore malformed events */
-      }
-    });
-    return () => es.close();
+    let es: EventSource | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let opened = false;
+    let failures = 0;
+    let stopped = false;
+
+    const connect = () => {
+      es = new EventSource("/v1/events");
+      es.onopen = () => {
+        setConnected(true);
+        failures = 0;
+        if (opened) resync.current?.();
+        opened = true;
+      };
+      es.onerror = () => {
+        setConnected(false);
+        // On a network drop the browser retries by itself. After an error status (a proxy's 502,
+        // the API restarting) it gives up for good, so reconnect by hand with backoff.
+        if (es?.readyState === EventSource.CLOSED && !stopped) {
+          es.close();
+          const delay = Math.min(30_000, 1000 * 2 ** failures++);
+          timer = setTimeout(connect, delay);
+        }
+      };
+      es.addEventListener("change", (ev) => {
+        try {
+          handler.current(JSON.parse((ev as MessageEvent<string>).data) as ChangeEvent);
+        } catch {
+          /* ignore malformed events */
+        }
+      });
+    };
+    connect();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      es?.close();
+    };
   }, []);
 
   return connected;

@@ -6,7 +6,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./schema": "./src/schema/index.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing.ts",
+    "./seed": "./src/seed.ts",
+    "./migrate": "./src/migrate.ts"
   },
   "scripts": {
     "lint": "eslint src",
@@ -14,8 +16,9 @@
     "test": "vitest run --passWithNoTests --exclude \"**/*.int.test.ts\"",
     "test:integration": "vitest run int.test",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx src/migrate.ts",
-    "db:seed": "tsx src/seed.ts"
+    "db:migrate": "tsx src/cli/migrate.ts",
+    "db:seed": "tsx src/cli/seed.ts",
+    "keys:rewrap": "tsx src/cli/rewrap.ts"
   },
   "dependencies": {
     "@repo/shared": "workspace:*",
