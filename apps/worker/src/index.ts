@@ -5,9 +5,9 @@ import { Redis } from "ioredis";
 import { loadWorkerEnv, type WorkerEnv } from "./env";
 import { startMetricsServer } from "./metrics";
 import { wrapProcessor, type Handler } from "./processor";
-import { defaultJobOptions, jitterBackoff, QUEUES, type QueueName } from "./queues";
+import { defaultJobOptions, jitterBackoff, QUEUES, type QueueName } from "@repo/queue";
 
-export { QUEUES, defaultJobOptions, jitterBackoff, type JobEnvelope } from "./queues";
+export { QUEUES, defaultJobOptions, jitterBackoff, type JobEnvelope } from "@repo/queue";
 export { wrapProcessor } from "./processor";
 
 /** BullMQ needs a dedicated connection with maxRetriesPerRequest: null for blocking commands. */

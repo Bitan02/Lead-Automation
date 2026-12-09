@@ -2,7 +2,7 @@ import { withSpan } from "@repo/observability";
 import { FatalError, runWithContext } from "@repo/shared";
 import type { Logger } from "@repo/shared/logger";
 import { UnrecoverableError, type Job } from "bullmq";
-import type { JobEnvelope } from "./queues";
+import type { JobEnvelope } from "@repo/queue";
 
 export type Handler<T, R = unknown> = (data: T, job: Job<JobEnvelope<T>>) => Promise<R>;
 

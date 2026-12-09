@@ -5,7 +5,7 @@ import { Queue, QueueEvents, type Job } from "bullmq";
 import type { Redis } from "ioredis";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createRedis, createWorker } from "../index";
-import { defaultJobOptions, type JobEnvelope } from "../queues";
+import { defaultJobOptions, type JobEnvelope } from "@repo/queue";
 
 let redisC: StartedRedisContainer;
 let connection: Redis;
