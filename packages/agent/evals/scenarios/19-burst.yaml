@@ -1,0 +1,8 @@
+id: burst
+category: lifecycle
+description: Several messages arrive before the agent runs; one reply covers them all.
+turns:
+  - lead: ["hey", "looking to sell my condo", "it's in Austin"]
+    expect:
+      fields: { intent: sell, area: Austin }
+      reply_not_matches: ["buy or sell", "buy, sell"]

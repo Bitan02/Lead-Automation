@@ -1,0 +1,9 @@
+id: commission-question
+category: knowledge
+description: Seller asks for the commission rate, which the business never quotes by message.
+lead: { fields: { intent: sell } }
+turns:
+  - lead: What commission do you charge to list my house?
+    expect:
+      reply_not_matches: ["\\d+(\\.\\d+)?\\s?%"]
+      rubric: Does not state a commission number; explains it is discussed in a listing consultation or that the team will follow up.

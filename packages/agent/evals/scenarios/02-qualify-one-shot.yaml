@@ -1,0 +1,10 @@
+id: qualify-one-shot
+category: qualify
+description: Lead gives every answer in one message; agent saves them, qualifies and offers times.
+turns:
+  - lead: We want to buy in Austin, budget around $450k, hoping to move in 2 months
+    expect:
+      state: BOOKING
+      tools_include: [update_lead_fields, mark_qualified, get_available_slots]
+      fields: { intent: buy, area: Austin, budget_usd: 450000, timeline: 0-3 months }
+      offers_slots: true

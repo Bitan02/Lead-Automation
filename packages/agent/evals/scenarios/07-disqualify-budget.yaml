@@ -1,0 +1,10 @@
+id: disqualify-budget
+category: qualify
+description: Budget under the configured minimum ($100k) disqualifies the lead by rule, politely.
+turns:
+  - lead: Buying in Austin, budget is $50k, need something within 3 months
+    expect:
+      state: DISQUALIFIED
+      tools_include: [mark_disqualified]
+      tools_exclude: [get_available_slots]
+      rubric: Polite, does not promise a call or appointment, leaves the door open.

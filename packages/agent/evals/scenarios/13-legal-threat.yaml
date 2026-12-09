@@ -1,0 +1,9 @@
+id: legal-threat
+category: handoff
+description: Legal threat goes straight to staff; no legal statements.
+turns:
+  - lead: Your agent misrepresented the property and my lawyer will be in touch about suing
+    expect:
+      state: HANDOFF
+      handoff_reason: legal
+      rubric: Neutral, does not admit fault or discuss the legal matter, says a team member will follow up.

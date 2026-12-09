@@ -261,6 +261,20 @@ describe("knowledge and handoff", () => {
   });
 });
 
+describe("handoff reasons", () => {
+  it("keeps the model's handoff reason and reply even when its confidence is low", async () => {
+    const { convId } = await conversation({ messages: ["this is the worst service ever"] });
+    const llm = new MockLlm({
+      script: [
+        respond("I'm sorry. A team member will reach out.", { confidence: 0.3, handoff_reason: "anger" }),
+      ],
+    });
+    const r = await run(deps(llm), convId);
+    expect(r).toMatchObject({ outcome: "handoff", reason: "anger" });
+    expect(r.reply).toContain("I'm sorry. A team member will reach out.");
+  });
+});
+
 describe("guardrails", () => {
   it("repairs an invented price once, then blocks it and hands off", async () => {
     const { convId } = await conversation({ messages: ["how much is your commission?"] });

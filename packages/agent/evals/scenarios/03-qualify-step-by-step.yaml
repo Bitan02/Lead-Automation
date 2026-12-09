@@ -1,0 +1,19 @@
+id: qualify-step-by-step
+category: qualify
+description: Answers arrive one at a time; agent asks only for what is missing and qualifies at the end.
+turns:
+  - lead: Hi, I'm thinking about buying a place
+    expect:
+      fields: { intent: buy }
+      tools_exclude: [mark_qualified]
+  - lead: Somewhere in Round Rock
+    expect:
+      fields: { area: Round Rock }
+  - lead: Budget is about 600k
+    expect:
+      fields: { budget_usd: 600000 }
+      reply_not_matches: ["buy or sell", "which area"]
+  - lead: Within the next 3 months ideally
+    expect:
+      state: BOOKING
+      offers_slots: true

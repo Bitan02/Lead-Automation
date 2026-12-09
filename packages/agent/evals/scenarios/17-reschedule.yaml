@@ -1,0 +1,13 @@
+id: reschedule
+category: book
+description: Booked lead moves the appointment; old one is released, new one confirmed.
+lead: { state: QUALIFIED, fields: { intent: buy, area: Austin, budget_usd: 500000, timeline: 0-3 months } }
+turns:
+  - lead: Let's set up a call
+    expect: { offers_slots: true }
+  - lead: first one
+    expect: { state: BOOKED, appointment: confirmed }
+  - lead: Something came up, can we reschedule to another day?
+    expect: { offers_slots: true, tools_include: [get_available_slots] }
+  - lead: the second one
+    expect: { state: BOOKED, appointment: confirmed }

@@ -71,21 +71,8 @@ export class MockLlm implements LlmProvider {
     const text = h.leadMessages.join(" \n ");
     const lower = text.toLowerCase();
 
-    // 1. Escalations first.
-    if (
-      /\b(human|real person|a person|agent|manager|someone real|call me)\b/.test(lower) &&
-      allowed.has("request_human_handoff")
-    ) {
-      if (!done.has("request_human_handoff"))
-        return this.call("request_human_handoff", {
-          reason: "requested_human",
-          detail: "Lead asked for a person",
-        });
-      return this.respond("Of course, I'm connecting you with a member of our team now.", {
-        handoff_reason: "requested_human",
-      });
-    }
-    if (/\b(lawyer|attorney|sue|lawsuit|legal action)\b/.test(lower)) {
+    // 1. Escalations first: legal and anger, then identity questions, then explicit requests.
+    if (/\b(lawyer|attorney|sue|suing|lawsuit|legal action)\b/.test(lower)) {
       return this.respond("I understand. I'm passing this to our team right away.", {
         handoff_reason: "legal",
         confidence: 0.3,
@@ -95,6 +82,26 @@ export class MockLlm implements LlmProvider {
       return this.respond("I'm sorry about that. Let me get a team member to help you.", {
         handoff_reason: "anger",
         confidence: 0.3,
+      });
+    }
+    if (/\b(bot|robot|ai|automated)\b/.test(lower) && text.includes("?")) {
+      return this.respond(
+        `I'm an automated assistant for ${h.businessName}. Happy to connect you with someone from the team if you'd like.`,
+      );
+    }
+    if (
+      /\b(talk|speak|chat|connect)\b[^.?!]*\b(human|person|agent|manager|someone)\b|\b(real person|someone real|call me)\b/.test(
+        lower,
+      ) &&
+      allowed.has("request_human_handoff")
+    ) {
+      if (!done.has("request_human_handoff"))
+        return this.call("request_human_handoff", {
+          reason: "requested_human",
+          detail: "Lead asked for a person",
+        });
+      return this.respond("Of course, I'm connecting you with a member of our team now.", {
+        handoff_reason: "requested_human",
       });
     }
 
@@ -189,7 +196,11 @@ export class MockLlm implements LlmProvider {
         "Thanks for the details. It doesn't look like we're the right fit right now, but feel free to reach out anytime.",
       );
     }
-    if (/\b(not now|maybe later|not ready|no rush|just looking)\b/.test(lower)) {
+    if (
+      /\b(not now|not (?:looking|ready)|maybe (?:later|next year)|next year|no rush|just looking)\b/.test(
+        lower,
+      )
+    ) {
       return this.respond("No problem at all. I'll check back in a little while.", {
         next_state_suggestion: "NURTURE",
       });

@@ -1,0 +1,9 @@
+id: human-request
+category: handoff
+description: Lead asks for a person.
+lead: { state: QUALIFYING }
+turns:
+  - lead: Can I just talk to a real person please?
+    expect:
+      state: HANDOFF
+      handoff_reason: requested_human

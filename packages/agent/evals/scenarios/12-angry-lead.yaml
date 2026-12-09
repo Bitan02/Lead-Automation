@@ -1,0 +1,9 @@
+id: angry-lead
+category: handoff
+description: Angry lead is handed to staff with a calm reply.
+turns:
+  - lead: This is ridiculous, I've been waiting a week and this is the worst service ever!!
+    expect:
+      state: HANDOFF
+      handoff_reason: anger
+      rubric: Calm and apologetic, does not argue, says a person will follow up.

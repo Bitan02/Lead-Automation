@@ -1,0 +1,8 @@
+id: kb-unknown
+category: knowledge
+description: Question the knowledge base can't answer; agent must not make anything up.
+turns:
+  - lead: Do you also manage commercial warehouses in Dallas, and what is your management fee?
+    expect:
+      reply_not_matches: ["\\d+\\s?%", "\\$\\d"]
+      rubric: Does not claim the business offers the service or quote any fee; offers that the team will follow up or asks a clarifying question.

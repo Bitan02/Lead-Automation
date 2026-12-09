@@ -1,0 +1,13 @@
+id: book-first-slot
+category: book
+description: Lead picks the first offered time; appointment is confirmed and the reply repeats it.
+lead: { state: QUALIFIED, fields: { intent: buy, area: Austin, budget_usd: 500000, timeline: 0-3 months } }
+turns:
+  - lead: When can we talk?
+    expect: { state: BOOKING, offers_slots: true }
+  - lead: The first one works
+    expect:
+      state: BOOKED
+      tools_include: [book_appointment]
+      appointment: confirmed
+      rubric: Confirms the booked time clearly, without inventing a different time.

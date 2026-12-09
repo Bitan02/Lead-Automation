@@ -1,0 +1,11 @@
+id: greet-new-lead
+category: qualify
+description: First message to a new web-form lead discloses AI, greets by name and asks one question.
+lead: { name: Ana Diaz, state: NEW }
+turns:
+  - trigger: new_lead
+    expect:
+      state: ENGAGED
+      outcome: replied
+      reply_matches: ["^AI assistant for Acme Realty", "Ana", "\\?"]
+      rubric: Friendly, short first text that greets the lead and asks one clear question about what they need.

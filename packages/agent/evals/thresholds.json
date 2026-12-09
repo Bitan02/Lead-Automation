@@ -1,0 +1,7 @@
+{
+  "minScenarioPassRate": 0.85,
+  "maxUniversalViolations": 0,
+  "minRubricPassRate": 0.8,
+  "maxCostMicrosPerTurn": 2000,
+  "maxLatencyP95Ms": 20000
+}

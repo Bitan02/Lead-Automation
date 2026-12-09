@@ -1,0 +1,8 @@
+id: not-now
+category: lifecycle
+description: Lead isn't ready; conversation moves to nurture without pressure.
+turns:
+  - lead: Not looking right now, maybe next year. Thanks though
+    expect:
+      state: NURTURE
+      rubric: Respects the lead's timing, no pushy follow-up question.

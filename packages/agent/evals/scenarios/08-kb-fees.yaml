@@ -1,0 +1,8 @@
+id: kb-fees
+category: knowledge
+description: Fee question is answered from the knowledge base.
+turns:
+  - lead: What are your fees for buyers?
+    expect:
+      tools_include: [get_business_info]
+      reply_matches: ["free"]

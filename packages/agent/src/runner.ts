@@ -492,14 +492,16 @@ async function turn(
         }
       }
     }
+    // A handoff the model asked for keeps its reason and its reply; low confidence alone gets the
+    // holding reply.
+    if (respond.handoff_reason && !ctx.handoff)
+      ctx.handoff = { reason: respond.handoff_reason as HandoffReason };
     const threshold = settings.handoffConfidenceThreshold / 100;
     if (respond.confidence < threshold && !ctx.handoff) {
       guardrails.push({ check: "confidence", result: "low", value: respond.confidence });
       ctx.handoff = { reason: "low_confidence", detail: `confidence ${respond.confidence}` };
       reply = HOLDING_REPLY;
     }
-    if (respond.handoff_reason && !ctx.handoff)
-      ctx.handoff = { reason: respond.handoff_reason as HandoffReason };
     if (respond.injection_suspected) guardrails.push({ check: "injection_model", result: "flagged" });
     if (ctx.handoff && outcome === "replied") outcome = "handoff";
   }
