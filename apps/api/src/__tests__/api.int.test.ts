@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildServer, type App } from "../server";
 import { fakeGoogle, pipelineDeps, testKeyRing } from "./harness";
 import { decryptSecret } from "@repo/shared/crypto";
+import { createHmac } from "node:crypto";
 
 const WEB = "http://localhost:3000";
 let tdb: TestDatabase;
@@ -607,5 +608,114 @@ describe("calendar integrations: Google OAuth", () => {
     await start();
     const r = await A.client.req("GET", "/v1/integrations/google/callback?error=access_denied");
     expect(r.raw.headers.location).toBe(`${WEB}/settings/integrations?calendar=error&reason=access_denied`);
+  });
+});
+
+describe("calendar integrations: Cal.com", () => {
+  let A: Awaited<ReturnType<typeof signUpWithOrg>>;
+  const webhooks: Array<{ id: number; subscriberUrl: string; secret: string }> = [];
+  const deleted: string[] = [];
+
+  beforeAll(async () => {
+    A = await signUpWithOrg("Calcom Co", "calcom-co");
+    fakeGoogle.handler = (url, body) => {
+      const u = new URL(url);
+      if (u.host !== "api.cal.com") return new Response("{}", { status: 404 });
+      const ok = (data: unknown) => Response.json({ status: "success", data });
+      if (u.pathname === "/v2/me")
+        return ok({ id: 1, email: "host@cal.test", username: "host", timeZone: "America/Chicago" });
+      if (u.pathname === "/v2/event-types")
+        return ok([
+          { id: 11, title: "Intro call", slug: "intro", lengthInMinutes: 30 },
+          { id: 12, title: "Showing", slug: "showing", lengthInMinutes: 60 },
+        ]);
+      if (u.pathname === "/v2/webhooks") {
+        const b = JSON.parse(body) as { subscriberUrl: string; secret: string };
+        webhooks.push({ id: 900 + webhooks.length, ...b });
+        return ok({ id: 900 + webhooks.length - 1 });
+      }
+      if (u.pathname.startsWith("/v2/webhooks/")) {
+        deleted.push(u.pathname);
+        return ok({});
+      }
+      return new Response("{}", { status: 404 });
+    };
+  });
+
+  const sign = (secret: string, raw: string) => createHmac("sha256", secret).update(raw).digest("hex");
+
+  it("asks which event type when the account has several", async () => {
+    const r = await A.client.req("POST", "/v1/integrations/calcom", { apiKey: "cal_live_0123456789" });
+    expect(r.status).toBe(422);
+    expect(r.json().error.message).toContain("11 (Intro call)");
+  });
+
+  it("connects, receives signed webhooks once, and disconnecting removes the webhook", async () => {
+    const r = await A.client.req("POST", "/v1/integrations/calcom", {
+      apiKey: "cal_live_0123456789",
+      eventTypeId: 11,
+    });
+    expect(r.status).toBe(200);
+    expect(r.json()).toMatchObject({
+      provider: "calcom",
+      status: "connected",
+      eventTypeId: 11,
+      accountEmail: "host@cal.test",
+    });
+    const id = r.json().id as string;
+    const hook = webhooks.at(-1)!;
+    expect(hook.subscriberUrl).toBe(`https://api.example.test/webhooks/calcom/${id}`);
+    expect(hook.secret.length).toBeGreaterThanOrEqual(40);
+    expect(JSON.stringify(r.json())).not.toContain("cal_live");
+
+    const raw = JSON.stringify({
+      triggerEvent: "BOOKING_CANCELLED",
+      createdAt: "2026-12-10T00:00:00Z",
+      payload: { uid: "bk_1" },
+    });
+    const post = (sig: string) =>
+      app.inject({
+        method: "POST",
+        url: `/webhooks/calcom/${id}`,
+        payload: raw,
+        headers: { "content-type": "application/json", "x-cal-signature-256": sig },
+      });
+    expect((await post(sign("wrong", raw))).statusCode).toBe(401);
+    const first = await post(sign(hook.secret, raw));
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toEqual({ ok: true, duplicate: false });
+    expect((await post(sign(hook.secret, raw))).json()).toEqual({ ok: true, duplicate: true });
+    const [ev] = await withMigrator(tdb.migratorUrl, (tx) =>
+      tx
+        .select()
+        .from(schema.webhookEvents)
+        .where(eq(schema.webhookEvents.provider, `calcom:${id}`)),
+    );
+    expect(ev).toMatchObject({
+      organizationId: A.orgId,
+      providerEventId: "BOOKING_CANCELLED:bk_1",
+      eventType: "BOOKING_CANCELLED",
+    });
+
+    const del = await A.client.req("DELETE", `/v1/integrations/${id}`);
+    expect(del.json().status).toBe("disconnected");
+    expect(deleted).toEqual([`/v2/webhooks/${hook.id}`]);
+    // Credentials gone: the old URL stops accepting events.
+    expect((await post(sign(hook.secret, raw))).statusCode).toBe(404);
+  });
+
+  it("a bad API key is a clear 422", async () => {
+    const prev = fakeGoogle.handler;
+    fakeGoogle.handler = () => Response.json({ status: "error" }, { status: 401 });
+    try {
+      const r = await A.client.req("POST", "/v1/integrations/calcom", {
+        apiKey: "cal_live_bad_key_00",
+        eventTypeId: 11,
+      });
+      expect(r.status).toBe(422);
+      expect(r.json().error.code).toBe("invalid_api_key");
+    } finally {
+      fakeGoogle.handler = prev;
+    }
   });
 });

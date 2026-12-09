@@ -3,6 +3,7 @@ import {
   CalendarAuthError,
   FatalError,
   GoogleCalendar,
+  CalcomCalendar,
   MockCalendar,
   type CalendarAdapter,
   type Fetch,
@@ -115,6 +116,13 @@ export function createCalendarResolver(o: ResolverOptions): CalendarResolver {
         fetch: o.fetch,
         onAuthRevoked: (err) => o.onAuthRevoked?.(row.id, err),
       });
+    } else if (row.provider === "calcom") {
+      if (!o.keyRing) return new UnavailableCalendar("Encryption keys are not configured on this server.");
+      const secret = integrationSecret<{ apiKey: string }>(o.keyRing, row);
+      const eventTypeId = Number(row.config.eventTypeId);
+      if (!Number.isInteger(eventTypeId))
+        return new UnavailableCalendar("The Cal.com connection has no event type.");
+      adapter = new CalcomCalendar({ apiKey: secret.apiKey, eventTypeId, fetch: o.fetch });
     } else {
       return new UnavailableCalendar(`Calendar provider ${row.provider} is not supported.`);
     }

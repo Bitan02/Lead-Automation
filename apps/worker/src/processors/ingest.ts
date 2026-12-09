@@ -20,6 +20,7 @@ import {
 import type { Producer } from "@repo/queue";
 import { FatalError, RetryableError, type Channel, type MessageStatus } from "@repo/shared";
 import type { Logger } from "@repo/shared/logger";
+import { processCalcomEvent } from "./calcom";
 
 export interface IngestDeps {
   db: Database;
@@ -50,8 +51,12 @@ export async function processIngest(deps: IngestDeps, webhookEventId: string, at
 
   let outcome: Outcome;
   try {
-    const normalized = await normalize(deps, event);
-    outcome = await handle(deps, event, normalized, attempt);
+    if (event.provider.startsWith("calcom:")) {
+      outcome = await processCalcomEvent(deps.db, event);
+    } else {
+      const normalized = await normalize(deps, event);
+      outcome = await handle(deps, event, normalized, attempt);
+    }
   } catch (err) {
     if (err instanceof FatalError || attempt.isLast) {
       await mark(deps, event.id, { status: "failed", reason: (err as Error).message });

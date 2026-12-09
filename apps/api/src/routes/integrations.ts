@@ -1,11 +1,17 @@
 import { and, eq, schema as s, type Database, type TenantTx } from "@repo/db";
 import {
+  calcomCreateWebhook,
+  calcomDeleteWebhook,
+  calcomEventTypes,
+  calcomMe,
   exchangeGoogleCode,
+  FatalError,
   googleAuthUrl,
   revokeGoogleToken,
   type Fetch,
   type GoogleOAuthClient,
 } from "@repo/integrations";
+import { randomBytes } from "node:crypto";
 import { decryptSecret, encryptSecret, type KeyRing } from "@repo/shared/crypto";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
@@ -23,6 +29,23 @@ export interface IntegrationDeps {
   stateSecret: string;
   google?: GoogleOAuthClient;
   fetch?: Fetch;
+  /** Public base URL of this API, for provider webhooks (Cal.com). */
+  publicApiUrl: string;
+  /** Test hook: Cal.com API base. */
+  calcomBaseUrl?: string;
+}
+
+type IntegrationRow = typeof s.integrations.$inferSelect;
+
+export function readIntegrationSecret<T>(keyRing: KeyRing, row: IntegrationRow): T | null {
+  if (!row.secretCiphertext || !row.dekCiphertext || row.keyVersion === null) return null;
+  return JSON.parse(
+    decryptSecret(
+      keyRing,
+      { ciphertext: row.secretCiphertext, wrappedDek: row.dekCiphertext, keyVersion: row.keyVersion },
+      `integration:${row.id}`,
+    ),
+  ) as T;
 }
 
 const GOOGLE_COOKIE = "gcal_oauth";
@@ -65,18 +88,8 @@ export async function saveCalendarIntegration(
   keyRing: KeyRing,
   a: { orgId: string; provider: "google" | "calcom"; config: Record<string, unknown>; secret: unknown },
 ) {
-  const [existing] = await tx
-    .select()
-    .from(s.integrations)
-    .where(eq(s.integrations.kind, "calendar"))
-    .orderBy(s.integrations.createdAt)
-    .limit(1);
-  const [row] = existing
-    ? [existing]
-    : await tx
-        .insert(s.integrations)
-        .values({ organizationId: a.orgId, kind: "calendar", provider: a.provider, status: "disconnected" })
-        .returning();
+  const existing = await ensureCalendarRow(tx, a.orgId);
+  const row = existing;
   const enc = encryptSecret(keyRing, JSON.stringify(a.secret), `integration:${row!.id}`);
   const [saved] = await tx
     .update(s.integrations)
@@ -98,10 +111,110 @@ export async function saveCalendarIntegration(
   return { saved: saved!, previous: existing };
 }
 
+/** The tenant's calendar connection row (one per tenant), created disconnected if missing. */
+export async function ensureCalendarRow(tx: TenantTx, orgId: string): Promise<IntegrationRow> {
+  const [existing] = await tx
+    .select()
+    .from(s.integrations)
+    .where(eq(s.integrations.kind, "calendar"))
+    .orderBy(s.integrations.createdAt)
+    .limit(1);
+  if (existing) return existing;
+  const [row] = await tx
+    .insert(s.integrations)
+    .values({ organizationId: orgId, kind: "calendar", provider: "mock", status: "disconnected" })
+    .returning();
+  return row!;
+}
+
 export const integrationRoutes =
   (deps: IntegrationDeps): FastifyPluginAsyncZod =>
   async (app) => {
     const redirectUri = `${deps.webOrigin}${GOOGLE_PATH}/callback`;
+    const calcomOpts = (apiKey: string) => ({ apiKey, fetch: deps.fetch, baseUrl: deps.calcomBaseUrl });
+
+    /** Revoke a Google token / remove our Cal.com webhook. Best effort: credentials are deleted anyway. */
+    async function release(
+      row: IntegrationRow,
+      log: { warn: (o: object, m: string) => void },
+      keepToken?: string,
+    ) {
+      try {
+        if (row.provider === "google") {
+          const sec = readIntegrationSecret<{ refreshToken?: string }>(deps.keyRing, row);
+          if (sec?.refreshToken && sec.refreshToken !== keepToken)
+            await revokeGoogleToken(sec.refreshToken, deps.fetch);
+        } else if (row.provider === "calcom") {
+          const sec = readIntegrationSecret<{ apiKey?: string; webhookId?: number }>(deps.keyRing, row);
+          if (sec?.apiKey && sec.webhookId) await calcomDeleteWebhook(calcomOpts(sec.apiKey), sec.webhookId);
+        }
+      } catch (err) {
+        log.warn({ err, integrationId: row.id }, "could not release provider credentials");
+      }
+    }
+
+    app.post(
+      "/v1/integrations/calcom",
+      {
+        preHandler: deps.requireTenant({ settings: ["write"] }),
+        schema: {
+          tags: ["integrations"],
+          summary: "Connect Cal.com with an API key; the agent books into one event type",
+          body: z.object({
+            apiKey: z.string().min(10).max(200),
+            eventTypeId: z.number().int().positive().optional(),
+          }),
+          response: { 200: Integration },
+        },
+      },
+      async (req) => {
+        const orgId = req.tenant!.orgId;
+        const o = calcomOpts(req.body.apiKey);
+        let me: Awaited<ReturnType<typeof calcomMe>>;
+        try {
+          me = await calcomMe(o);
+        } catch (err) {
+          if (err instanceof FatalError)
+            throw new HttpError(422, "invalid_api_key", "Cal.com rejected this API key");
+          throw err;
+        }
+        const types = me.username ? await calcomEventTypes(o, me.username) : [];
+        let eventTypeId = req.body.eventTypeId;
+        if (!eventTypeId) {
+          if (types.length !== 1)
+            throw new HttpError(
+              422,
+              "choose_event_type",
+              types.length
+                ? `Choose an event type: ${types.map((x) => `${x.id} (${x.title})`).join(", ")}`
+                : "This Cal.com account has no event types; create one first",
+            );
+          eventTypeId = types[0]!.id;
+        } else if (types.length && !types.some((x) => x.id === eventTypeId)) {
+          throw new HttpError(422, "unknown_event_type", "That event type is not on this Cal.com account");
+        }
+
+        // The row id is part of the webhook URL, so make sure the row exists first.
+        const before = await deps.db.withTenant(orgId, (tx) => ensureCalendarRow(tx, orgId));
+        const webhookSecret = randomBytes(32).toString("base64url");
+        const { webhookId } = await calcomCreateWebhook(o, {
+          subscriberUrl: `${deps.publicApiUrl}/webhooks/calcom/${before.id}`,
+          secret: webhookSecret,
+        });
+        const { saved } = await deps.db.withTenant(orgId, (tx) =>
+          saveCalendarIntegration(tx, deps.keyRing, {
+            orgId,
+            provider: "calcom",
+            config: { eventTypeId, accountEmail: me.email, connectedBy: req.tenant!.userId },
+            secret: { apiKey: req.body.apiKey, webhookSecret, webhookId },
+          }),
+        );
+        if (before.status === "connected") await release(before, req.log);
+        req.log.info({ integrationId: saved.id }, "cal.com connected");
+        return view(saved);
+      },
+    );
+
     const back = (q: Record<string, string>) =>
       `${deps.webOrigin}/settings/integrations?${new URLSearchParams(q)}`;
 
@@ -210,31 +323,8 @@ export const integrationRoutes =
           }),
         );
         req.log.info({ integrationId: saved.id }, "google calendar connected");
-        // Replacing an earlier Google connection: revoke its token so it doesn't linger.
-        if (
-          previous?.provider === "google" &&
-          previous.secretCiphertext &&
-          previous.dekCiphertext &&
-          previous.keyVersion !== null
-        ) {
-          try {
-            const old = JSON.parse(
-              decryptSecret(
-                deps.keyRing,
-                {
-                  ciphertext: previous.secretCiphertext,
-                  wrappedDek: previous.dekCiphertext,
-                  keyVersion: previous.keyVersion,
-                },
-                `integration:${previous.id}`,
-              ),
-            ) as { refreshToken?: string };
-            if (old.refreshToken && old.refreshToken !== t.refreshToken)
-              await revokeGoogleToken(old.refreshToken, deps.fetch);
-          } catch (err) {
-            req.log.warn({ err }, "could not revoke the previous Google token");
-          }
-        }
+        // Replacing an earlier connection: release its credentials so they don't linger.
+        if (previous?.status === "connected") await release(previous, req.log, t.refreshToken);
         return reply.redirect(back({ calendar: "connected" }), 302);
       },
     );
@@ -260,29 +350,7 @@ export const integrationRoutes =
           if (!r) throw notFound("Integration");
           return r;
         });
-        if (
-          row.provider === "google" &&
-          row.secretCiphertext &&
-          row.dekCiphertext &&
-          row.keyVersion !== null
-        ) {
-          try {
-            const secret = JSON.parse(
-              decryptSecret(
-                deps.keyRing,
-                {
-                  ciphertext: row.secretCiphertext,
-                  wrappedDek: row.dekCiphertext,
-                  keyVersion: row.keyVersion,
-                },
-                `integration:${row.id}`,
-              ),
-            ) as { refreshToken?: string };
-            if (secret.refreshToken) await revokeGoogleToken(secret.refreshToken, deps.fetch);
-          } catch (err) {
-            req.log.warn({ err }, "could not revoke the Google token; deleting it anyway");
-          }
-        }
+        await release(row, req.log);
         const [updated] = await deps.db.withTenant(orgId, (tx) =>
           tx
             .update(s.integrations)

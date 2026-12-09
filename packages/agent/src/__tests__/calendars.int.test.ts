@@ -18,6 +18,52 @@ const NOW = new Date("2026-12-14T16:00:00Z"); // Monday 10:00 Chicago
 let n = 0;
 
 /** Fake Google Calendar: busy list, events by id, programmable failures. */
+/** Fake Cal.com: bookable starts (30 min) and bookings. */
+const calcom = {
+  open: new Set<string>(),
+  bookings: [] as Array<{
+    uid: string;
+    start: string;
+    status: string;
+    metadata: Record<string, string>;
+    attendee: Record<string, unknown>;
+  }>,
+  handle(url: URL, init: RequestInit): Response {
+    const ok = (data: unknown) => Response.json({ status: "success", data });
+    if (url.pathname === "/v2/slots") {
+      const from = Date.parse(url.searchParams.get("start")!);
+      const to = Date.parse(url.searchParams.get("end")!);
+      const days: Record<string, Array<{ start: string; end: string }>> = {};
+      for (const iso of [...calcom.open].sort()) {
+        const at = Date.parse(iso);
+        if (at < from || at >= to) continue;
+        (days[iso.slice(0, 10)] ??= []).push({ start: iso, end: new Date(at + 30 * 60_000).toISOString() });
+      }
+      return ok(days);
+    }
+    if (url.pathname === "/v2/bookings" && init.method === "POST") {
+      const b = JSON.parse(String(init.body)) as {
+        start: string;
+        metadata: Record<string, string>;
+        attendee: Record<string, unknown>;
+      };
+      if (!calcom.open.delete(b.start))
+        return Response.json({ status: "error", error: { message: "slot unavailable" } }, { status: 400 });
+      const uid = `bk_${calcom.bookings.length + 1}`;
+      calcom.bookings.push({
+        uid,
+        start: b.start,
+        status: "accepted",
+        metadata: b.metadata,
+        attendee: b.attendee,
+      });
+      return ok({ id: calcom.bookings.length, uid, status: "accepted", start: b.start, end: "" });
+    }
+    if (url.pathname === "/v2/bookings") return ok(calcom.bookings);
+    throw new Error(`unexpected cal.com ${init.method ?? "GET"} ${url}`);
+  },
+};
+
 interface FakeGoogle {
   events: Map<string, { start: string; end: string; status: string }>;
   failFreeBusy: number;
@@ -32,6 +78,7 @@ const google: FakeGoogle = {
   calls: [] as string[],
   fetch: (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
+    if (url.host === "api.cal.com") return calcom.handle(url, init);
     const method = init.method ?? "GET";
     google.calls.push(`${method} ${url.pathname}`);
     if (url.pathname === "/token") {
@@ -238,5 +285,74 @@ describe("agent on a Google calendar", () => {
     } finally {
       google.revoked = false;
     }
+  });
+});
+
+describe("agent on Cal.com", () => {
+  beforeAll(async () => {
+    const enc = encryptSecret(
+      keyRing,
+      JSON.stringify({ apiKey: "cal_live_x", webhookSecret: "w", webhookId: 1 }),
+      `integration:${integrationId}`,
+    );
+    await m((tx) =>
+      tx
+        .update(s.integrations)
+        .set({
+          provider: "calcom",
+          status: "connected",
+          config: { eventTypeId: 11, calendarKey: `calcom:${integrationId}:11` },
+          secretCiphertext: enc.ciphertext,
+          dekCiphertext: enc.wrappedDek,
+          keyVersion: enc.keyVersion,
+          updatedAt: new Date(),
+        })
+        .where(eq(s.integrations.id, integrationId)),
+    );
+    resolver = newResolver();
+    // Cal.com's schedule, not our working hours, decides: e.g. an evening slot outside 9-5.
+    for (const iso of [
+      "2026-12-15T00:30:00.000Z",
+      "2026-12-15T15:00:00.000Z",
+      "2026-12-16T21:00:00.000Z",
+      "2026-12-17T15:00:00.000Z",
+    ])
+      calcom.open.add(iso);
+  });
+
+  it("offers Cal.com's own times and books through Cal.com with our id in metadata", async () => {
+    const { convId, leadId } = await qualifiedConversation("when are you free?");
+    await run(convId);
+    expect((await offered(convId)).map((o) => o.label)).toEqual([
+      "Mon Dec 14, 6:30 PM CST",
+      "Tue Dec 15, 9:00 AM CST",
+      "Wed Dec 16, 3:00 PM CST",
+    ]);
+    await say(convId, "the first one");
+    expect((await run(convId)).stateAfter).toBe("BOOKED");
+    const [appt] = await m((tx) => tx.select().from(s.appointments).where(eq(s.appointments.leadId, leadId)));
+    expect(appt).toMatchObject({
+      status: "confirmed",
+      providerEventId: "bk_1",
+      calendarKey: `calcom:${integrationId}:11`,
+    });
+    expect(calcom.bookings[0]).toMatchObject({ start: "2026-12-15T00:30:00.000Z" });
+    expect(calcom.bookings[0]!.metadata.ourEventId).toMatch(/^[0-9a-f]{32}$/);
+    expect(calcom.bookings[0]!.attendee).toMatchObject({
+      timeZone: "America/Chicago",
+      email: expect.stringContaining("@x.test"),
+    });
+  });
+
+  it("re-checks with Cal.com before booking: a time taken meanwhile gets alternatives", async () => {
+    const { convId } = await qualifiedConversation("what times do you have?");
+    await run(convId);
+    const first = (await offered(convId))[0]!;
+    calcom.open.delete(first.startUtc); // someone booked it on the Cal.com page
+    await say(convId, "the first one");
+    const r = await run(convId);
+    expect(r.stateAfter).not.toBe("BOOKED");
+    expect(r.reply).not.toContain(first.label);
+    expect(calcom.bookings).toHaveLength(1);
   });
 });

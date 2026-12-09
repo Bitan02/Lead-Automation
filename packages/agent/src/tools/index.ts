@@ -230,7 +230,11 @@ async function findSlots(
   if (!rule) return { error: "no booking rule configured" };
   const calendarKey = ctx.calendarKey;
   const horizonEnd = new Date(ctx.now.getTime() + (rule.maxDaysAhead + 1) * 86_400_000);
-  const external = await ctx.calendar.freeBusy(calendarKey, ctx.now, horizonEnd);
+  // Providers that own availability (Cal.com) give bookable times; others give busy time.
+  const candidates = ctx.calendar.availableSlots
+    ? await ctx.calendar.availableSlots(calendarKey, ctx.now, horizonEnd)
+    : undefined;
+  const external = candidates ? [] : await ctx.calendar.freeBusy(calendarKey, ctx.now, horizonEnd);
   const ours = await ctx.tx
     .select({ start: s.appointments.startsAt, end: s.appointments.endsAt })
     .from(s.appointments)
@@ -248,6 +252,7 @@ async function findSlots(
     now: ctx.now,
     from: window.from,
     to: window.to,
+    candidates,
   });
   return { slots, calendarKey };
 }
@@ -367,10 +372,14 @@ async function book(ctx: ToolContext, slotId: string, mode: "book" | "reschedule
 
   // 2. Live re-check against the calendar (someone may have taken it outside our system), unless
   // the event there is our own from an earlier attempt of this same booking.
-  const ours = await ctx.calendar.findEvent(calendarKey, eventId);
+  const ours = await ctx.calendar.findEvent(calendarKey, eventId, { start, end });
   if (!ours) {
-    const busy = await ctx.calendar.freeBusy(calendarKey, start, end);
-    if (busy.length) {
+    const taken = ctx.calendar.availableSlots
+      ? !(await ctx.calendar.availableSlots(calendarKey, new Date(start.getTime() - 60_000), end)).some(
+          (c) => c.start.getTime() === start.getTime(),
+        )
+      : (await ctx.calendar.freeBusy(calendarKey, start, end)).length > 0;
+    if (taken) {
       await ctx.tx
         .update(s.appointments)
         .set({ status: "cancelled", cancelReason: "conflict" })
@@ -389,6 +398,9 @@ async function book(ctx: ToolContext, slotId: string, mode: "book" | "reschedule
       end,
       title: `${rule.meetingType}: ${ctx.lead.name ?? ctx.lead.phone ?? ctx.lead.email ?? "lead"}`,
       attendeeEmail: ctx.lead.email ?? undefined,
+      attendeeName: ctx.lead.name ?? undefined,
+      attendeePhone: ctx.lead.phone ?? undefined,
+      attendeeTimeZone: ctx.leadTz,
     }));
   await ctx.tx
     .update(s.appointments)

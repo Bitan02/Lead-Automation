@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { and, eq, schema, type Database } from "@repo/db";
 import {
   normalizeLead,
+  verifyCalcomSignature,
   verifyHmacSha256,
   verifySvixSignature,
   verifyTwilioSignature,
@@ -216,6 +217,49 @@ export const webhookRoutes =
           organizationId: source.organizationId,
         });
         return reply.status(202).send({ ok: true, duplicate: r.duplicate });
+      },
+    );
+
+    // Cal.com booking changes. One URL per connection; signed with the secret we gave Cal.com.
+    app.post<{ Params: { integrationId: string } }>(
+      "/webhooks/calcom/:integrationId",
+      { schema: { hide: true }, config: { rateLimit: { max: 120, timeWindow: "1 minute" } } },
+      async (req, reply) => {
+        const id = req.params.integrationId;
+        if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpError(404, "not_found", "Not found");
+        const [row] = await deps.db.withSystem((tx) =>
+          tx
+            .select()
+            .from(schema.integrations)
+            .where(and(eq(schema.integrations.id, id), eq(schema.integrations.provider, "calcom")))
+            .limit(1),
+        );
+        if (!row?.secretCiphertext || !row.dekCiphertext || row.keyVersion === null)
+          throw new HttpError(404, "not_found", "Not found");
+        const { webhookSecret } = JSON.parse(
+          decryptSecret(
+            deps.keyRing,
+            { ciphertext: row.secretCiphertext, wrappedDek: row.dekCiphertext, keyVersion: row.keyVersion },
+            `integration:${row.id}`,
+          ),
+        ) as { webhookSecret?: string };
+        const sig = req.headers["x-cal-signature-256"];
+        if (
+          !webhookSecret ||
+          !verifyCalcomSignature(webhookSecret, req.rawBody ?? "", typeof sig === "string" ? sig : undefined)
+        )
+          throw unauthorized();
+        const body = (req.body ?? {}) as { triggerEvent?: string; payload?: { uid?: string } };
+        // Cal.com sends a ping when the webhook is created/tested; nothing to store.
+        if (!body.triggerEvent || !body.payload?.uid) return reply.status(200).send({ ok: true });
+        const r = await store({
+          provider: `calcom:${row.id}`,
+          providerEventId: `${body.triggerEvent}:${body.payload.uid}`,
+          eventType: body.triggerEvent,
+          payload: body,
+          organizationId: row.organizationId,
+        });
+        return reply.status(200).send({ ok: true, duplicate: r.duplicate });
       },
     );
 

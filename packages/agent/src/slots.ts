@@ -33,6 +33,11 @@ export interface SlotQuery {
   /** How many to offer. */
   count?: number;
   stepMin?: number;
+  /**
+   * Bookable starts from a provider that owns availability (Cal.com). Replaces working hours;
+   * notice, horizon, the window and our own busy times still apply.
+   */
+  candidates?: Interval[];
 }
 
 /**
@@ -55,7 +60,34 @@ export function computeSlots(q: SlotQuery): Slot[] {
   const perDay: Slot[][] = [];
   let day = lo.setZone(q.businessTz).startOf("day");
   const lastDay = hi.setZone(q.businessTz).startOf("day");
-  while (day <= lastDay) {
+  const push = (into: Slot[], s: DateTime, e: DateTime) =>
+    into.push({
+      id: "",
+      startUtc: s.toUTC().toISO()!,
+      endUtc: e.toUTC().toISO()!,
+      label: formatSlotLabel(s.toJSDate(), q.leadTz),
+      bookingRuleId: rule.id,
+    });
+  if (q.candidates) {
+    const byDay = new Map<string, Slot[]>();
+    for (const c of [...q.candidates].sort((a, b) => a.start.getTime() - b.start.getTime())) {
+      const s = DateTime.fromJSDate(c.start);
+      const e = c.end > c.start ? DateTime.fromJSDate(c.end) : s.plus({ minutes: rule.durationMin });
+      if (s < lo || e > hi) continue;
+      if (
+        !free(
+          s.minus({ minutes: rule.bufferBeforeMin }).toMillis(),
+          e.plus({ minutes: rule.bufferAfterMin }).toMillis(),
+        )
+      )
+        continue;
+      const k = s.setZone(q.businessTz).toISODate()!;
+      if (!byDay.has(k)) byDay.set(k, []);
+      push(byDay.get(k)!, s, e);
+    }
+    perDay.push(...byDay.values());
+  }
+  while (!q.candidates && day <= lastDay) {
     const windows = rule.workingHours[String(day.weekday % 7)] ?? [];
     const daySlots: Slot[] = [];
     for (const w of windows) {
@@ -69,13 +101,7 @@ export function computeSlots(q: SlotQuery): Slot[] {
         const guardS = s.minus({ minutes: rule.bufferBeforeMin }).toMillis();
         const guardE = e.plus({ minutes: rule.bufferAfterMin }).toMillis();
         if (!free(guardS, guardE)) continue;
-        daySlots.push({
-          id: "",
-          startUtc: s.toUTC().toISO()!,
-          endUtc: e.toUTC().toISO()!,
-          label: formatSlotLabel(s.toJSDate(), q.leadTz),
-          bookingRuleId: rule.id,
-        });
+        push(daySlots, s, e);
       }
     }
     if (daySlots.length) perDay.push(daySlots);

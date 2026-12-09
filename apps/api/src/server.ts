@@ -40,7 +40,7 @@ export interface ServerDeps {
   producer: WebhookDeps["producer"];
   keyRing: WebhookDeps["keyRing"];
   webhooks: Omit<WebhookDeps, "db" | "producer" | "keyRing">;
-  integrations: Pick<IntegrationDeps, "stateSecret" | "google" | "fetch">;
+  integrations: Pick<IntegrationDeps, "stateSecret" | "google" | "fetch" | "calcomBaseUrl">;
 }
 
 export async function buildServer(deps: ServerDeps) {
@@ -129,6 +129,7 @@ export async function buildServer(deps: ServerDeps) {
       keyRing: deps.keyRing,
       requireTenant,
       webOrigin: deps.webOrigin,
+      publicApiUrl: deps.webhooks.publicApiUrl,
       ...deps.integrations,
     }),
   );
