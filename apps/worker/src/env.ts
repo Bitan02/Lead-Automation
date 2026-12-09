@@ -1,4 +1,4 @@
-import { baseEnv, dbEnv, loadEnv, otelEnv, providerEnv, redisEnv } from "@repo/shared/env";
+import { baseEnv, dbEnv, loadEnv, otelEnv, providerEnv, redisEnv, webhookEnv } from "@repo/shared/env";
 import { z } from "zod";
 
 export const workerEnvSchema = baseEnv
@@ -6,6 +6,7 @@ export const workerEnvSchema = baseEnv
   .extend(redisEnv.shape)
   .extend(providerEnv.shape)
   .extend(otelEnv.shape)
+  .extend(webhookEnv.shape)
   .extend({
     /** Port for /healthz and /metrics (Prometheus). */
     WORKER_METRICS_PORT: z.coerce.number().int().default(4100),

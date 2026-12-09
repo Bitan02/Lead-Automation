@@ -1,10 +1,16 @@
 import { createDatabase } from "@repo/db";
+import { Producer, type DispatchJob, type IngestJob } from "@repo/queue";
+import { FatalError } from "@repo/shared";
 import { createLogger, type Logger } from "@repo/shared/logger";
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { loadWorkerEnv, type WorkerEnv } from "./env";
 import { startMetricsServer } from "./metrics";
+import { createMessaging } from "./adapters";
 import { wrapProcessor, type Handler } from "./processor";
+import { processDispatch } from "./processors/dispatch";
+import { processIngest } from "./processors/ingest";
+import { startRelay } from "./processors/relay";
 import { defaultJobOptions, jitterBackoff, QUEUES, type QueueName } from "@repo/queue";
 
 export { QUEUES, defaultJobOptions, jitterBackoff, type JobEnvelope } from "@repo/queue";
@@ -25,9 +31,12 @@ export function createWorker<T>(
   });
 }
 
+const isLastAttempt = (job: { attemptsMade: number; opts: { attempts?: number } }) =>
+  job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+
 /**
- * Starts all workers. Exported so a single-process deployment can run it next to the API
- * (ADR-0016). Phase 1 registers only the heartbeat processor; Phase 2 adds the pipeline.
+ * Starts all workers and the outbox relay. Exported so a single-process deployment can run it
+ * next to the API (ADR-0016).
  */
 export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
   const logger = createLogger({
@@ -39,15 +48,48 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
   const connection = createRedis(env.REDIS_URL);
 
   const queues = Object.values(QUEUES).map((n) => new Queue(n, { connection, defaultJobOptions }));
+  const producer = new Producer(connection);
+  const messaging = createMessaging(env, db);
+  const opts = { connection, logger, concurrency: env.WORKER_CONCURRENCY };
   const workers = [
+    createWorker<IngestJob>(
+      QUEUES.ingest,
+      (data, job) =>
+        processIngest(
+          {
+            db,
+            producer,
+            logger,
+            fetchInboundEmail: messaging.fetchInboundEmail,
+            providerHandlesKeywords: messaging.providerHandlesKeywords,
+          },
+          data.webhookEventId,
+          { isLast: isLastAttempt(job) },
+        ),
+      opts,
+    ),
+    createWorker<DispatchJob>(
+      QUEUES.dispatch,
+      (data, job) => {
+        if (!job.data.orgId) throw new FatalError("dispatch job without orgId");
+        return processDispatch(
+          { db, logger, adapterFor: messaging.adapterFor, statusCallbackUrl: messaging.statusCallbackUrl },
+          job.data.orgId,
+          data.outboxId,
+          { isLast: isLastAttempt(job) },
+        );
+      },
+      opts,
+    ),
     createWorker<{ at: string }>(
       QUEUES.heartbeat,
       async (data) => {
         logger.info({ at: data.at }, "heartbeat");
       },
-      { connection, logger, concurrency: env.WORKER_CONCURRENCY },
+      opts,
     ),
   ];
+  const stopRelay = await startRelay({ db, producer, logger });
   for (const w of workers) {
     w.on("error", (err) => logger.error({ err }, "worker error"));
   }
@@ -60,7 +102,9 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
 
   const stop = async () => {
     // Finish in-flight jobs before exiting; BullMQ re-queues anything that doesn't finish.
+    await stopRelay();
     await Promise.allSettled(workers.map((w) => w.close()));
+    await producer.close();
     await Promise.allSettled(queues.map((q) => q.close()));
     metrics.close();
     await Promise.allSettled([db.close(), connection.quit()]);

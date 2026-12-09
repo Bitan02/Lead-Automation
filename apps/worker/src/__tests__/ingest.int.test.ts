@@ -237,18 +237,16 @@ describe("delivery status callbacks", () => {
     expect(await ingest(early, true)).toMatchObject({ status: "ignored" });
 
     await m((tx) =>
-      tx
-        .insert(s.messages)
-        .values({
-          organizationId: orgId,
-          conversationId: conv!.id,
-          direction: "out",
-          channel: "sms",
-          author: "ai",
-          body: "Hello!",
-          providerId: "SM_status_1",
-          status: "sent",
-        }),
+      tx.insert(s.messages).values({
+        organizationId: orgId,
+        conversationId: conv!.id,
+        direction: "out",
+        channel: "sms",
+        author: "ai",
+        body: "Hello!",
+        providerId: "SM_status_1",
+        status: "sent",
+      }),
     );
     await ingest(await status("delivered"));
     await ingest(await status("sent")); // late, out of order

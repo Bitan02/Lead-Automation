@@ -31,6 +31,11 @@ export interface Database {
   /** Drizzle instance on the system connection, for Better Auth's adapter only. */
   authDb: Db;
   ping(): Promise<void>;
+  /**
+   * LISTEN on a channel (system connection; reconnects automatically). Returns an unlisten
+   * function. NOTIFY payloads are hints only: listeners must re-read state from tables.
+   */
+  listen(channel: string, onNotify: () => void): Promise<() => Promise<void>>;
   close(): Promise<void>;
 }
 
@@ -57,6 +62,10 @@ export function createDatabase(opts: DatabaseOptions): Database {
     authDb: systemDb,
     async ping() {
       await appSql`select 1`;
+    },
+    async listen(channel, onNotify) {
+      const sub = await systemSql.listen(channel, () => onNotify());
+      return () => sub.unlisten();
     },
     async close() {
       await Promise.all([appSql.end({ timeout: 5 }), systemSql.end({ timeout: 5 })]);
