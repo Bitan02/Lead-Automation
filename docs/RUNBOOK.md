@@ -105,8 +105,10 @@ curl -X POST http://localhost:4000/webhooks/leads/acme-realty-website-form -H 'c
 ```
 
 Conversations appear at `GET /v1/conversations` (signed in); what the mock provider "sent" is in
-the `mock_messages` table. Until Phase 3 adds the agent, agent jobs wait in the `agent` queue;
-outbound messages come from staff replies and keyword confirmations.
+the `mock_messages` table. The agent answers about 3 s after the last message of a burst (mock model
+unless `LLM_PROVIDER` is set). It stays silent while staff has control of the conversation, and
+outside a 5-minute reply window it holds messages during quiet hours (21:00–08:00 in the lead's
+zone).
 
 The signed Zapier source (`acme-realty-zapier`) needs `X-Signature: sha256=<hex HMAC-SHA256 of the
 raw body>`; the seed sets its secret to `acme-zapier-demo-secret` when `ENCRYPTION_KEYS` is set.
