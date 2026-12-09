@@ -14,3 +14,10 @@ Agent jobs are deduplicated and debounced (3 s) in BullMQ; the worker takes pg_t
 ## Consequences
 
 No BullMQ Pro dependency; correct even if Redis loses state; merges message bursts into one LLM call.
+
+## Note (Phase 3)
+
+The lock is `pg_try_advisory_xact_lock(hashtextextended(conversation_id, 42))`, held for the whole
+turn (ADR-0019). A run that finds it taken throws a retryable error and BullMQ retries after about
+2 s. Inbound messages that arrive while a run is thinking are not marked processed by it; after
+commit the runner enqueues another (debounced) run for them.

@@ -617,9 +617,9 @@ the worker. _(Changed after Phase 0 review: the original brief named Anthropic; 
 Mistral or OpenRouter with your own key.)_
 
 - Adapters: **OpenRouter** (default; one key reaches many models, including free `:free`
-  variants), **Gemini** (`@google/genai`), **Mistral** (`@mistralai/mistralai`), and a
+  variants), **Gemini** and **Mistral** (all three over `fetch`, no SDKs; see ADR-0010), and a
   **scripted mock** used by tests, CI and the simulator when no key is set. `LLM_PROVIDER` and
-  `LLM_MODEL` (plus `GRADER_MODEL`) live in config.
+  `LLM_MODEL` live in config (`GRADER=provider:model` for evals).
 - `tools` = only the tools allowed in the current state. Every adapter maps our Zod tool
   definitions to the provider's function-calling format, and every tool input is re-validated
   with Zod before it runs, because schema enforcement differs between providers.
@@ -653,29 +653,37 @@ about 150 lines.
 
 ### 6.2 Prompts
 
-The template is `packages/agent/src/prompts/v{semver}/system.md`. The builder fills it from typed
+The template is `packages/agent/src/prompts/v1_0_0.ts` (a TS module, so it bundles without file
+lookups). The builder fills it from typed
 tenant settings. `prompt_version` = template version + a hash of tenant settings, stored on every
 run. `docs/PROMPTS.md` holds the changelog, with eval scores for each version.
 
 ### 6.3 `get_business_info`
 
-Uses Postgres full-text search over `kb_chunks` (`websearch_to_tsquery`, top 4). There is no
+Uses Postgres full-text search over `kb_chunks` plus the document title (`websearch_to_tsquery`,
+top 4, with an OR-of-words fallback). There is no
 vector database: small-business knowledge bases are tiny, and embeddings would add a dependency,
 so vectors would add an embeddings dependency. A short business summary (about 500 tokens) also goes into
 the cached system prompt. pgvector can be added later behind the same tool.
 
 ### 6.4 Evals
 
-- **Scenarios:** `evals/scenarios/*.yaml`. Each has a persona, the lead's tz, scripted lead turns
-  _or_ an LLM-played lead with a goal, fixtures (calendar busy blocks, KB), and expectations.
-- **Code checks:** booked yes/no, slot ∈ offered, no tool outside the state, opt-out honored with
-  zero LLM calls, reply length, question count, turns to book, cost.
-- **LLM grader** with a rubric (tone, accuracy, no invented facts, handled the objection), scored
-  1–5, with a versioned rubric and the grader model pinned in config (`GRADER_MODEL`).
-- **Mock-calendar fixtures** make runs repeatable. `thresholds.json` sets the CI gate. The runner
-  writes `evals/results/<date>.json`.
-- **CI cost control:** the full suite runs on PRs that touch `packages/agent/**` and nightly.
-  Other PRs run a 5-scenario smoke set. This needs an LLM API key (OpenRouter, Gemini or Mistral) as a GitHub secret. Without one, CI runs the evals against the scripted mock only.
+- **Scenarios:** `packages/agent/evals/scenarios/*.yaml`, 20 so far, in six categories (qualify,
+  book, knowledge, handoff, safety, lifecycle). Each has the lead's starting state and fields,
+  scripted lead turns (a message or a burst), an optional calendar conflict injected mid-scenario,
+  and per-turn expectations: state, outcome, handoff reason, tools called or not, saved fields,
+  reply patterns, slots offered, appointment confirmed or none. An LLM-played lead is not built
+  yet.
+- **Universal code checks on every reply:** length, at most one question, no number or time that
+  isn't in the KB, the lead's words or an offered slot, never claims to be human, no prompt leak.
+- **LLM grader** (`GRADER=provider:model`): pass/fail against a per-turn rubric (tone,
+  helpfulness), with the transcript. Rubrics are skipped when no grader is set.
+- Each scenario gets a freshly seeded tenant in a Testcontainers Postgres and a fixed clock, so
+  runs are repeatable. `evals/thresholds.json` sets the gate; results go to `evals/results/`
+  (ignored by git). `--models a,b,c` writes a markdown comparison.
+- **CI:** the full suite runs against the mock model inside `pnpm test:integration` on every push,
+  which guards the harness, tools and guardrails. Real-model runs are manual for now (they need a
+  key); a nightly job with the key as a GitHub secret can come with deployment (Phase 7).
 
 ---
 
@@ -866,3 +874,39 @@ Choices made while building the messaging pipeline, beyond what the sections abo
 - **Unknown send outcomes** are reconciled against the provider before any resend (ADR-0018).
 - **Provider-accepted counts as `sent`.** Twilio's "queued" (accepted) is stored as `sent`; the
   status callback moves it to `delivered` or `failed`. Status only ever moves forward.
+
+## 13. Implementation notes (Phase 3)
+
+- **One transaction per turn** (ADR-0019): advisory lock, tool writes, reply in the outbox, state,
+  `agent_runs`/`tool_calls`/`usage_ledger` all commit together. `AGENT_CONCURRENCY` (default 4)
+  stays below the DB pool size because each run holds a connection across LLM calls.
+- **Mid-run arrivals:** a run marks processed only the inbound messages it loaded; anything newer
+  triggers another debounced run after commit.
+- **Tool gating twice:** the model only sees the tools for the current state, and the runner
+  re-checks every call (a rejected call is logged in `tool_calls` with status `rejected` and the
+  model is told why).
+- **Qualification is decided in code.** `mark_qualified` fails while a required answer is missing
+  or a disqualifying rule matches; `mark_disqualified` fails unless a configured rule matches. The
+  model can't disqualify a lead on a whim. Answers are coerced to the question type (`$450k` →
+  450000, `yes` → true, enum options case-insensitively).
+- **Handoff precedence:** a handoff the model asks for (via the tool or `handoff_reason`) keeps its
+  reason and reply. Only low confidence alone swaps in the holding reply. Guardrail blocks
+  (invented numbers or times after one repair) send the holding reply and hand off as
+  `unanswerable`.
+- **AI disclosure** is prepended in code to the first AI message in a conversation
+  (`AI assistant for <business>: …`), when `disclose_ai` is on.
+- **Quiet hours** apply in the lead's time zone (falling back to the business's). A reply within
+  `replyGraceMinutes` of the lead's message is exempt; otherwise the run writes a
+  `quiet_hours_release` scheduled job (the scheduler that fires it arrives in Phase 5).
+- **Budget:** `usage_ledger.llm_cost_micros` for the month against
+  `organizations.monthly_llm_budget_cents`; when spent, the turn hands off (reason `budget`)
+  without calling the LLM.
+- **Slots:** working hours are wall-clock times in the business zone evaluated per day (DST moves
+  the UTC instant, not the local hour); 30-minute steps; buffers must be free; at most 3 offered,
+  first free slot of each day first; labels in the lead's zone; offers expire after 30 minutes.
+- **Calendar:** only the mock calendar exists so far (Google and Microsoft come in Phase 4). Event
+  ids derive from the booking's idempotency key so a rolled-back turn never double-books
+  (ADR-0009 note).
+- **Known gaps:** rebooking the exact same slot after cancelling it collides with the old row's
+  idempotency key and is reported as taken; the pending-appointment reconciler, reminders and
+  follow-ups are Phase 4–5 work; the Gemini adapter has not yet run against the live API.

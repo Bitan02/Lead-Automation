@@ -147,6 +147,67 @@ events that never matched a tenant (unknown number) are not visible to tenants; 
 Message status `unknown` means a send may or may not have gone out and reconciliation could not
 tell (ADR-0018). Check the provider console before resending manually.
 
+## AI agent
+
+### Choosing a model
+
+The agent uses the scripted mock until you set a provider in `.env`:
+
+```dotenv
+LLM_PROVIDER=openrouter        # or gemini, mistral
+LLM_MODEL=<model id from the provider's catalog>
+LLM_API_KEY=<your key>
+# Optional, only if the provider doesn't report cost (OpenRouter does):
+LLM_PRICE_INPUT_PER_MTOK=0.10
+LLM_PRICE_OUTPUT_PER_MTOK=0.40
+```
+
+Restart the worker after changing it. Every run records provider, model, prompt version, tokens
+and cost in `agent_runs`.
+
+### Talking to the agent locally
+
+```powershell
+pnpm simulate                    # new simulated lead in the first tenant, SMS rules
+pnpm simulate --channel email --name "Ana Diaz"
+```
+
+Type as the lead; `/state` shows stage, saved answers and offered times; `/quit` exits. Sandbox
+replies are stored as delivered and never sent. Simulated leads are real rows named
+`Simulator <n>` with 555 numbers; delete them from the dashboard (Phase 6) or leave them.
+
+### Evals
+
+```powershell
+pnpm eval                                              # model from .env (mock by default)
+pnpm eval --only book                                  # scenarios whose id contains "book"
+$env:GRADER="openrouter:<model>"; pnpm eval            # also grade rubrics
+pnpm eval --models "openrouter:<a>,gemini:<b>,mistral:<c>"   # comparison report
+```
+
+Docker must be running (each run starts a throwaway Postgres). Keys: `OPENROUTER_API_KEY`,
+`GEMINI_API_KEY`, `MISTRAL_API_KEY`, falling back to `LLM_API_KEY`. Exit code 1 means a threshold
+in `packages/agent/evals/thresholds.json` was missed. Record new prompt versions' scores in
+`docs/PROMPTS.md`.
+
+### When a conversation looks wrong
+
+```sql
+-- Last runs for a conversation: what the model saw and did
+select created_at, trigger, outcome, state_before, state_after, confidence, output->>'sent' as sent,
+       guardrail_results, error
+from agent_runs where conversation_id = '<id>' order by created_at desc limit 10;
+
+select seq, name, status, input, output from tool_calls where agent_run_id = '<run id>' order by seq;
+```
+
+| Symptom                                         | Likely cause and fix                                                                                                                                                                                                                                  |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lead gets "A member of our team will follow up" | A handoff: check `handoffs.reason`. `budget` = monthly cap reached (raise `monthly_llm_budget_cents`); `error` = provider failed on every retry (check the key and rate limits); `unanswerable` = a reply was blocked for an invented number or time. |
+| No reply at all                                 | `outcome = skipped`: staff has control, the conversation is in HANDOFF/OPTED_OUT, or quiet hours (a `quiet_hours_release` row exists).                                                                                                                |
+| Worker logs `conversation busy` retries         | Normal under bursts: another run holds the conversation lock.                                                                                                                                                                                         |
+| `LLM_PROVIDER=... needs LLM_API_KEY` at boot    | Set the key and model, or go back to `LLM_PROVIDER=mock`.                                                                                                                                                                                             |
+
 ## Operations added in later phases
 
-Budget caps (Phase 3), deployment (Phase 7).
+Deployment (Phase 7).

@@ -25,6 +25,7 @@ apps/worker    background jobs (BullMQ)
 packages/db    schema, migrations, RLS, seed, withTenant()
 packages/auth  roles/permissions + Better Auth factory
 packages/queue  queue names, job payloads, typed producer
+packages/agent  LLM adapters, state machine, tools, prompt, guardrails, runner, simulator, evals
 packages/integrations  provider adapters (mock, Twilio, Resend), signatures, normalizers
 packages/shared env config, logger, encryption, domain constants
 packages/observability  OpenTelemetry helpers
