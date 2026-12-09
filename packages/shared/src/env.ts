@@ -56,6 +56,8 @@ export const providerEnv = z.object({
   CRM_PROVIDER: z.enum(["mock", "hubspot"]).default("mock"),
   LLM_PROVIDER: z.enum(["mock", "openrouter", "gemini", "mistral"]).default("mock"),
   LLM_MODEL: z.string().optional(),
+  /** LLM_PROVIDER=mock only: simulated model response time in ms (load tests). */
+  LLM_MOCK_LATENCY_MS: z.coerce.number().int().min(0).optional(),
   LLM_API_KEY: z.string().optional(),
   /** USD per million tokens, for cost tracking when the provider doesn't report cost (OpenRouter does). */
   LLM_PRICE_INPUT_PER_MTOK: z.coerce.number().min(0).optional(),

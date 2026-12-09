@@ -14,16 +14,22 @@ export type Scripted = Omit<LlmResponse, "usage" | "model"> & { usage?: Partial<
 export class MockLlm implements LlmProvider {
   readonly name = "mock";
   readonly model = "mock-policy-v1";
+  /** The most recent requests (last 50), for tests. Capped so a long-running demo doesn't leak. */
   readonly requests: LlmRequest[] = [];
   private readonly script: Scripted[];
+  private readonly latencyMs: number;
   private seq = 0;
 
-  constructor(opts: { script?: Scripted[] } = {}) {
+  /** `latencyMs` simulates a real model's response time (load tests). */
+  constructor(opts: { script?: Scripted[]; latencyMs?: number } = {}) {
     this.script = [...(opts.script ?? [])];
+    this.latencyMs = opts.latencyMs ?? 0;
   }
 
   async complete(req: LlmRequest): Promise<LlmResponse> {
     this.requests.push(req);
+    if (this.requests.length > 50) this.requests.shift();
+    if (this.latencyMs > 0) await new Promise((r) => setTimeout(r, this.latencyMs));
     const next = this.script.shift();
     const r = next ?? this.policy(req);
     return {

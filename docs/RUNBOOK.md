@@ -326,6 +326,28 @@ Or `docker build -t lead-automation-server .` and `docker run --env-file .env -p
 `pg_dump "$DATABASE_MIGRATOR_URL" -Fc -f leads-$(date +%F).dump` on a schedule and keep the files
 off the host. Restore with `pg_restore -d <url> --no-owner --role=migrator <file>`.
 
+## Load test
+
+100 leads text the demo number at the same instant; then SQL measures how long each waited for the
+AI reply. Needs the local stack with mock providers and Docker (uses the `grafana/k6` image):
+
+```bash
+RUN_ID=$(date +%s)
+docker run --rm -i -e RUN_ID=$RUN_ID -e API_URL=http://host.docker.internal:4000 grafana/k6 run - < tools/load/leads.js
+# wait about a minute, then:
+docker exec -i lead-automation-postgres-1 psql -U postgres -d leads -v run="'$RUN_ID'" < tools/load/report.sql
+```
+
+`LEADS=<n>` changes the burst size. To approximate a real model, start the worker with
+`LLM_MOCK_LATENCY_MS=1500` (each mock call waits that long). Results are in ARCHITECTURE §17. The
+test leaves its leads (numbers `+1737555xxxx`) in the database; delete them with the Erase action or
+`delete from leads where phone_e164 like '+1737555%';` as `migrator`.
+
+**Tuning:** `AGENT_CONCURRENCY` (default 12) is the number of AI turns running at once per worker.
+Each holds a database connection during its LLM calls, and the worker's pool is sized
+`AGENT_CONCURRENCY + 6` unless `DATABASE_POOL_MAX` is set. Raise it if bursts are slow, and keep
+the total connections (api about 15, worker pool plus half for the system pool) under the database's limit.
+
 ## Privacy requests (GDPR)
 
 - **Export:** a lead's page, Privacy, "Export data" (owner and admin only), or

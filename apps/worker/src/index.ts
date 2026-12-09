@@ -52,7 +52,12 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
     level: env.LOG_LEVEL,
     pretty: env.NODE_ENV === "development",
   });
-  const db = createDatabase({ url: env.DATABASE_URL, systemUrl: env.DATABASE_SYSTEM_URL });
+  const db = createDatabase({
+    url: env.DATABASE_URL,
+    systemUrl: env.DATABASE_SYSTEM_URL,
+    // Agent turns hold a connection during LLM calls; leave room for the other queues.
+    max: env.DATABASE_POOL_MAX ?? Math.max(10, env.AGENT_CONCURRENCY + 6),
+  });
   const connection = createRedis(env.REDIS_URL);
 
   const queues = Object.values(QUEUES).map((n) => new Queue(n, { connection, defaultJobOptions }));

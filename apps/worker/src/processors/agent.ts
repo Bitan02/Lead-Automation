@@ -17,6 +17,7 @@ export function createAgentAdapters(env: WorkerEnv, db: Database, logger: Logger
       apiKey: env.LLM_API_KEY,
       pricing,
       appName: "lead-automation",
+      mockLatencyMs: env.LLM_MOCK_LATENCY_MS,
     }),
     calendars: createCalendarResolver({
       keyRing: parseKeyRing(env.ENCRYPTION_KEYS, env.ENCRYPTION_ACTIVE_KEY_VERSION),

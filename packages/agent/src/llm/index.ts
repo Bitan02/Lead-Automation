@@ -15,11 +15,13 @@ export interface LlmConfig {
   pricing?: Pricing;
   /** Shown to OpenRouter as the app name (optional attribution). */
   appName?: string;
+  /** Mock provider only: simulated response time in ms (load tests). */
+  mockLatencyMs?: number;
 }
 
 /** Builds the configured provider; real providers need a key and an explicit model name. */
 export function createLlm(cfg: LlmConfig): LlmProvider {
-  if (cfg.provider === "mock") return new MockLlm();
+  if (cfg.provider === "mock") return new MockLlm({ latencyMs: cfg.mockLatencyMs });
   if (!cfg.apiKey) throw new Error(`LLM_PROVIDER=${cfg.provider} needs LLM_API_KEY`);
   if (!cfg.model)
     throw new Error(
