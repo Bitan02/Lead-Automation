@@ -42,7 +42,11 @@ export function createLogger(opts: { name: string; level?: string; pretty?: bool
     timestamp: pino.stdTimeFunctions.isoTime,
   };
   if (opts.pretty) {
-    return pino({ ...options, transport: { target: "pino-pretty", options: { colorize: true } } });
+    try {
+      return pino({ ...options, transport: { target: "pino-pretty", options: { colorize: true } } });
+    } catch {
+      // pino-pretty is a dev-only tool; bundled builds can't resolve it. Fall back to JSON logs.
+    }
   }
   return pino(options);
 }
