@@ -72,3 +72,54 @@ jobs:
           key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+
+  e2e:
+    name: End-to-end (Playwright against the full stack)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: corepack enable
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - name: Start Postgres, Redis and Mailpit
+        run: docker compose -f infra/docker-compose.yml up -d --wait postgres redis mailpit
+      - name: Configure (.env from the example, with fresh secrets)
+        run: |
+          cp .env.example .env
+          sed -i "s|^BETTER_AUTH_SECRET=.*|BETTER_AUTH_SECRET=$(openssl rand -base64 32)|" .env
+          sed -i "s|^ENCRYPTION_KEYS=.*|ENCRYPTION_KEYS=1:$(openssl rand -base64 32)|" .env
+      - name: Migrate and seed
+        run: |
+          set -a; . ./.env; set +a
+          pnpm db:migrate
+          pnpm db:seed
+      - run: pnpm build
+      - name: Start api, worker and web
+        run: |
+          (cd apps/api && node --env-file=../../.env dist/main.js > ../../api.log 2>&1 &)
+          (cd apps/worker && node --env-file=../../.env dist/main.js > ../../worker.log 2>&1 &)
+          (cd apps/web && pnpm start > ../../web.log 2>&1 &)
+          for url in http://localhost:4000/readyz http://localhost:4100/healthz http://localhost:3000/sign-in; do
+            timeout 60 bash -c "until curl -sf $url > /dev/null; do sleep 1; done" || (echo "not ready: $url"; cat *.log; exit 1)
+          done
+      - name: Install Chromium
+        run: pnpm --filter @repo/e2e exec playwright install --with-deps chromium
+      - name: Run end-to-end tests
+        run: pnpm --filter @repo/e2e e2e
+      - name: Upload report and logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            tools/e2e/playwright-report
+            tools/e2e/test-results
+            *.log
