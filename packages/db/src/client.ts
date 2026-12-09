@@ -60,3 +60,31 @@ export function createDatabase(opts: DatabaseOptions): Database {
     },
   };
 }
+
+export interface PgErrorInfo {
+  /** SQLSTATE, e.g. 23505 unique_violation, 23P01 exclusion_violation, 42501 insufficient_privilege. */
+  code: string;
+  message: string;
+  constraint?: string;
+}
+
+export const PG = {
+  UNIQUE_VIOLATION: "23505",
+  EXCLUSION_VIOLATION: "23P01",
+  INSUFFICIENT_PRIVILEGE: "42501",
+} as const;
+
+/** Unwraps Drizzle's "Failed query" error to the underlying Postgres error, if there is one. */
+export function getPgError(err: unknown): PgErrorInfo | undefined {
+  let cur: unknown = err;
+  for (let i = 0; i < 5 && cur; i++) {
+    if (typeof cur === "object" && cur !== null && "code" in cur && typeof (cur as { code: unknown }).code === "string") {
+      const e = cur as { code: string; message?: string; constraint_name?: string };
+      if (/^[0-9A-Z]{5}$/.test(e.code)) {
+        return { code: e.code, message: e.message ?? "", constraint: e.constraint_name };
+      }
+    }
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return undefined;
+}

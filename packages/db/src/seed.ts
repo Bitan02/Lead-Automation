@@ -12,25 +12,39 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as s from "./schema";
 
-const DEMO_SLUG = "acme-realty";
+export interface SeedOptions {
+  slug?: string;
+  name?: string;
+  ownerEmail?: string;
+  ownerPassword?: string;
+  smsNumber?: string;
+}
 
-export async function seed(migratorUrl: string, ownerPassword = "acme-demo-password"): Promise<{ orgId: string }> {
+export async function seed(migratorUrl: string, opts: SeedOptions = {}): Promise<{ orgId: string; ownerId: string }> {
+  const slug = opts.slug ?? "acme-realty";
+  const name = opts.name ?? "Acme Realty";
+  const ownerEmail = opts.ownerEmail ?? "owner@acme-realty.test";
+  const ownerPassword = opts.ownerPassword ?? "acme-demo-password";
+  const smsNumber = opts.smsNumber ?? "+15125550100";
   const client = postgres(migratorUrl, { max: 1, onnotice: () => {} });
   const db = drizzle(client, { schema: s });
   try {
-    const existing = await db.select().from(s.organizations).where(eq(s.organizations.slug, DEMO_SLUG));
-    if (existing[0]) return { orgId: existing[0].id };
+    const existing = await db.select().from(s.organizations).where(eq(s.organizations.slug, slug));
+    if (existing[0]) {
+      const [m] = await db.select().from(s.memberships).where(eq(s.memberships.organizationId, existing[0].id));
+      return { orgId: existing[0].id, ownerId: m!.userId };
+    }
 
     return await db.transaction(async (tx) => {
       const [org] = await tx
         .insert(s.organizations)
-        .values({ name: "Acme Realty", slug: DEMO_SLUG, timezone: "America/Chicago", monthlyLlmBudgetCents: 2000 })
+        .values({ name, slug, timezone: "America/Chicago", monthlyLlmBudgetCents: 2000 })
         .returning();
       const orgId = org!.id;
 
       const [owner] = await tx
         .insert(s.users)
-        .values({ name: "Avery Owner", email: "owner@acme-realty.test", emailVerified: true })
+        .values({ name: "Avery Owner", email: ownerEmail, emailVerified: true })
         .returning();
       await tx.insert(s.accounts).values({
         accountId: owner!.id,
@@ -42,7 +56,7 @@ export async function seed(migratorUrl: string, ownerPassword = "acme-demo-passw
 
       await tx.insert(s.agentSettings).values({
         organizationId: orgId,
-        businessName: "Acme Realty",
+        businessName: name,
         businessSummary:
           "Acme Realty is a residential real estate agency in Austin, Texas. We help buyers find homes " +
           "in Austin and nearby suburbs and help sellers list and market their homes.",
@@ -52,7 +66,7 @@ export async function seed(migratorUrl: string, ownerPassword = "acme-demo-passw
           "Never quote a home price, commission or fee that is not in the knowledge base.",
           "Never give legal, tax or mortgage advice; offer a call with an agent instead.",
         ],
-        handoffNotifyEmails: ["owner@acme-realty.test"],
+        handoffNotifyEmails: [ownerEmail],
       });
 
       await tx.insert(s.qualificationConfigs).values({
@@ -98,17 +112,17 @@ export async function seed(migratorUrl: string, ownerPassword = "acme-demo-passw
       }
 
       await tx.insert(s.leadSources).values([
-        { organizationId: orgId, kind: "form", name: "Website contact form", publicKey: "acme-website-form", preferredChannel: "sms" },
-        { organizationId: orgId, kind: "webhook", name: "Zapier (Facebook Lead Ads)", publicKey: "acme-zapier", preferredChannel: "sms" },
+        { organizationId: orgId, kind: "form", name: "Website contact form", publicKey: `${slug}-website-form`, preferredChannel: "sms" },
+        { organizationId: orgId, kind: "webhook", name: "Zapier (Facebook Lead Ads)", publicKey: `${slug}-zapier`, preferredChannel: "sms" },
       ]);
       await tx.insert(s.channelAddresses).values([
-        { organizationId: orgId, channel: "sms", address: "+15125550100" },
-        { organizationId: orgId, channel: "email", address: "leads@acme-realty.test" },
+        { organizationId: orgId, channel: "sms", address: smsNumber },
+        { organizationId: orgId, channel: "email", address: `leads@${slug}.test` },
       ]);
       await tx.insert(s.integrations).values([
-        { organizationId: orgId, kind: "calendar", provider: "mock", config: { calendarId: "mock:acme" } },
+        { organizationId: orgId, kind: "calendar", provider: "mock", config: { calendarId: `mock:${slug}` } },
         { organizationId: orgId, kind: "crm", provider: "mock" },
-        { organizationId: orgId, kind: "messaging", provider: "mock", config: { fromNumber: "+15125550100" } },
+        { organizationId: orgId, kind: "messaging", provider: "mock", config: { fromNumber: smsNumber } },
       ]);
 
       const [seq] = await tx
@@ -121,7 +135,7 @@ export async function seed(migratorUrl: string, ownerPassword = "acme-demo-passw
         { organizationId: orgId, sequenceId: seq!.id, stepNo: 3, delayMinutes: 60 * 24 * 7, templateHint: "last message, leave the door open" },
       ]);
 
-      return { orgId };
+      return { orgId, ownerId: owner!.id };
     });
   } finally {
     await client.end({ timeout: 5 });
@@ -135,7 +149,7 @@ if (isMain) {
     process.stderr.write("DATABASE_MIGRATOR_URL is required\n");
     process.exit(1);
   }
-  seed(url, process.env.SEED_OWNER_PASSWORD || undefined)
+  seed(url, { ownerPassword: process.env.SEED_OWNER_PASSWORD || undefined })
     .then(({ orgId }) => process.stdout.write(`seeded Acme Realty (${orgId})\n`))
     .catch((err: unknown) => {
       process.stderr.write(`seed failed: ${err instanceof Error ? err.message : String(err)}\n`);
