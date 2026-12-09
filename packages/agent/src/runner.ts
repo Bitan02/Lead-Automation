@@ -5,6 +5,11 @@ import {
   gt,
   inArray,
   isNull,
+  cancelFollowUps,
+  dueFollowUp,
+  FOLLOW_UP_STATES,
+  markFollowUpUsed,
+  scheduleNextFollowUp,
   queueOutboundMessage,
   schema as s,
   sql,
@@ -215,6 +220,19 @@ async function turn(
     if (prior) return { outcome: "skipped", reason: "already contacted" };
   }
 
+  // Scheduled follow-up: only if it's still due and nobody wrote since.
+  let followUp: Awaited<ReturnType<typeof dueFollowUp>> = null;
+  if (input.trigger === "follow_up") {
+    if (unprocessed.some((m) => m.author === "lead")) {
+      input = { ...input, trigger: "inbound" }; // the lead wrote meanwhile: answer them instead
+    } else {
+      followUp = await dueFollowUp(tx, conv.id);
+      if (!followUp) return { outcome: "skipped", reason: "no follow-up due" };
+      if (!(FOLLOW_UP_STATES as readonly string[]).includes(conv.state))
+        return { outcome: "skipped", reason: `no follow-ups in ${conv.state}` };
+    }
+  }
+
   const leadTz = lead.timezone ?? org.timezone;
   const lastInbound = unprocessed.at(-1)?.createdAt ?? conv.lastInboundAt;
   if (!input.sandbox) {
@@ -345,6 +363,7 @@ async function turn(
       lead: { name: ctx.lead.name, fields: ctx.lead.fields },
       offeredSlots: (ctx.conversation.offeredSlots ?? []).map((o) => ({ id: o.id, label: o.label })),
       trigger: input.trigger,
+      followUp: followUp ? { stepNo: followUp.stepNo, hint: followUp.hint } : undefined,
       injectionFlagged: injection,
       upcomingAppointment: appt
         ? new Intl.DateTimeFormat("en-US", {
@@ -359,6 +378,7 @@ async function turn(
   const hints = (): LlmRequest["hints"] => ({
     state: ctx.state,
     trigger: input.trigger,
+    followUpStep: followUp?.stepNo,
     businessName: settings.businessName,
     leadName: ctx.lead.name ?? undefined,
     leadMessages,
@@ -533,6 +553,7 @@ async function turn(
   }
 
   return finish(deps, tx, input, now, {
+    followUp: followUp ? { stepNo: followUp.stepNo, jobId: followUp.jobId } : undefined,
     budgetCents: org.monthlyLlmBudgetCents,
     ctx,
     runId,
@@ -609,6 +630,8 @@ interface FinishArgs {
   ctx: ToolContext;
   /** The tenant's monthly AI budget (for the 80% alert). */
   budgetCents: number;
+  /** Set when this turn was a scheduled follow-up. */
+  followUp?: { stepNo: number; jobId: string };
   runId: string;
   stateBefore: ConversationState;
   unprocessed: Array<{ id: string }>;
@@ -738,6 +761,29 @@ async function finish(
       .set({ stage: handoff ? "HANDOFF" : state })
       .where(eq(s.leads.id, ctx.lead.id));
     await a.markProcessed(a.runId);
+    if (a.followUp) await markFollowUpUsed(tx, a.followUp.jobId, a.runId);
+    // Follow-ups: after an AI message in an active stage the next nudge is scheduled; anything
+    // else (handoff, booked, disqualified, nothing sent) clears pending ones.
+    if (
+      outcome === "replied" &&
+      reply &&
+      !input.sandbox &&
+      !handoff &&
+      (FOLLOW_UP_STATES as readonly string[]).includes(state)
+    ) {
+      await scheduleNextFollowUp(
+        tx,
+        {
+          organizationId: input.orgId,
+          conversationId: conv.id,
+          afterStep: a.followUp?.stepNo ?? 0,
+          key: a.runId,
+        },
+        now,
+      );
+    } else {
+      await cancelFollowUps(tx, conv.id);
+    }
   }
 
   await tx

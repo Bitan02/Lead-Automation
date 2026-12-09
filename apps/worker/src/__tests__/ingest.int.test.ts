@@ -320,3 +320,29 @@ describe("new leads", () => {
     expect(all[0]!.email).toBe("ana@example.com");
   });
 });
+
+describe("follow-ups and inbound", () => {
+  it("a lead message cancels the conversation's pending follow-up", async () => {
+    await inbound("+15125550177", "hello");
+    const lead = await leadByPhone("+15125550177");
+    const [conv] = await m((tx) =>
+      tx.select().from(s.conversations).where(eq(s.conversations.leadId, lead!.id)),
+    );
+    const [job] = await m((tx) =>
+      tx
+        .insert(s.scheduledJobs)
+        .values({
+          organizationId: orgId,
+          conversationId: conv!.id,
+          kind: "follow_up",
+          runAt: new Date(Date.now() + 86_400_000),
+          dedupeKey: `fu-test-${conv!.id}`,
+          payload: { stepNo: 1 },
+        })
+        .returning(),
+    );
+    await inbound("+15125550177", "still interested");
+    const [after] = await m((tx) => tx.select().from(s.scheduledJobs).where(eq(s.scheduledJobs.id, job!.id)));
+    expect(after!.status).toBe("cancelled");
+  });
+});

@@ -37,6 +37,8 @@ export interface LlmRequest {
 export interface MockHints {
   state: string;
   trigger: string;
+  /** Follow-up step number on a scheduled follow-up turn. */
+  followUpStep?: number;
   businessName: string;
   leadName?: string;
   leadMessages: string[];

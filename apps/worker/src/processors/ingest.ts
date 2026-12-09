@@ -1,6 +1,7 @@
 import {
   and,
   eq,
+  cancelFollowUps,
   inArray,
   openHandoff,
   queueOutboundMessage,
@@ -219,6 +220,8 @@ async function handleInbound(
       .update(s.conversations)
       .set({ lastInboundAt: new Date() })
       .where(eq(s.conversations.id, conv.id));
+    // The lead wrote: pending nudges are moot (the agent turn schedules new ones after replying).
+    await cancelFollowUps(tx, conv.id);
 
     const keyword = classifyKeyword(n.body);
     if (keyword) {

@@ -1,4 +1,4 @@
-import { createDatabase, eq, schema as s, type Database } from "@repo/db";
+import { and, createDatabase, eq, schema as s, type Database } from "@repo/db";
 import { seed, startTestDatabase, withMigrator, type TestDatabase } from "@repo/db/testing";
 import { MockCalendar } from "@repo/integrations";
 import { RetryableError } from "@repo/shared";
@@ -622,5 +622,68 @@ describe("staff alerts from the agent", () => {
         await tx.update(s.usageLedger).set({ llmCostMicros: 0 }).where(eq(s.usageLedger.period, period));
       });
     }
+  });
+});
+
+describe("follow-up sequences", () => {
+  const followUps = (convId: string) =>
+    m((tx) =>
+      tx
+        .select()
+        .from(s.scheduledJobs)
+        .where(and(eq(s.scheduledJobs.conversationId, convId), eq(s.scheduledJobs.kind, "follow_up")))
+        .orderBy(s.scheduledJobs.createdAt),
+    );
+  /** What the scheduler does when a follow-up comes due (checks pass): mark it done, run the agent. */
+  const fire = async (convId: string) => {
+    const pending = (await followUps(convId)).filter((j) => j.status === "scheduled");
+    expect(pending).toHaveLength(1);
+    await m((tx) =>
+      tx.update(s.scheduledJobs).set({ status: "done" }).where(eq(s.scheduledJobs.id, pending[0]!.id)),
+    );
+    return run(deps(), convId, { trigger: "follow_up" });
+  };
+
+  it("schedules step 1 after a reply, nudges with each step, and stops after the last", async () => {
+    const { convId } = await conversation({ name: "Dana Lee", messages: ["hi, I saw your listing"] });
+    await run(deps(), convId);
+    const [first] = await followUps(convId);
+    expect(first).toMatchObject({ status: "scheduled", runAt: new Date(NOW.getTime() + 24 * 3_600_000) });
+    expect(first!.payload).toMatchObject({ stepNo: 1, hint: "gentle check-in" });
+
+    const r1 = await fire(convId);
+    expect(r1.outcome).toBe("replied");
+    expect(r1.reply).toMatch(/^Hi Dana, just checking in\./);
+    const afterOne = (await followUps(convId)).filter((j) => j.status === "scheduled");
+    expect(afterOne.map((j) => [j.payload.stepNo, j.runAt.getTime() - NOW.getTime()])).toEqual([
+      [2, 3 * 86_400_000],
+    ]);
+
+    // A repeated job for the same step doesn't nudge twice.
+    expect((await run(deps(), convId, { trigger: "follow_up" })).reason).toBe("no follow-up due");
+
+    expect((await fire(convId)).reply).toContain("quick follow-up");
+    expect((await fire(convId)).reply).toContain("I'll leave it here");
+    expect((await followUps(convId)).filter((j) => j.status === "scheduled")).toHaveLength(0);
+  });
+
+  it("if the lead wrote before the follow-up runs, the turn answers them instead of nudging", async () => {
+    const { convId } = await conversation({ messages: ["hello"] });
+    await run(deps(), convId);
+    await say(convId, "sorry, was busy. I want to buy");
+    const r = await fire(convId);
+    expect(r.outcome).toBe("replied");
+    expect(r.reply).not.toMatch(/checking in/);
+    // The reply restarts the sequence at step 1.
+    const pending = (await followUps(convId)).filter((j) => j.status === "scheduled");
+    expect(pending.map((j) => j.payload.stepNo)).toEqual([1]);
+  });
+
+  it("no follow-ups once the conversation is handed off", async () => {
+    const { convId } = await conversation({ messages: ["hello"] });
+    await run(deps(), convId);
+    await say(convId, "I want to talk to a real person");
+    expect((await run(deps(), convId)).outcome).toBe("handoff");
+    expect((await followUps(convId)).filter((j) => j.status === "scheduled")).toHaveLength(0);
   });
 });

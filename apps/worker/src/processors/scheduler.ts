@@ -2,6 +2,7 @@ import { formatSlotLabel, quietHoursRelease } from "@repo/agent";
 import {
   and,
   eq,
+  FOLLOW_UP_STATES,
   inArray,
   lt,
   lte,
@@ -130,7 +131,10 @@ export async function processScheduled(
     switch (job.kind) {
       case "quiet_hours_release": {
         if (!job.conversationId) return finish({ status: "failed", reason: "no conversation" });
-        const trigger = job.payload.trigger === "new_lead" ? "new_lead" : "inbound";
+        const trigger =
+          job.payload.trigger === "new_lead" || job.payload.trigger === "follow_up"
+            ? job.payload.trigger
+            : "inbound";
         // No debounce: the agent run re-checks everything (control, opt-out, quiet hours).
         await deps.producer.agent(orgId, job.conversationId, trigger, 0);
         return finish({ status: "done" });
@@ -185,9 +189,34 @@ export async function processScheduled(
         });
         return finish({ status: "done" });
       }
-      case "follow_up":
-        // Follow-up sequences arrive in Phase 5.
-        return finish({ status: "failed", reason: "follow_up not implemented yet" });
+      case "follow_up": {
+        if (!job.conversationId) return finish({ status: "failed", reason: "no conversation" });
+        const [conv] = await tx
+          .select()
+          .from(s.conversations)
+          .where(eq(s.conversations.id, job.conversationId));
+        if (!conv) return finish({ status: "cancelled", reason: "conversation deleted" });
+        const [lead] = await tx.select().from(s.leads).where(eq(s.leads.id, conv.leadId));
+        if (!lead || lead.optedOutAt) return finish({ status: "cancelled", reason: "lead opted out" });
+        if (conv.control === "human") return finish({ status: "cancelled", reason: "staff has control" });
+        if (!(FOLLOW_UP_STATES as readonly string[]).includes(conv.state))
+          return finish({ status: "cancelled", reason: `stage ${conv.state}` });
+        if (conv.lastInboundAt && conv.lastInboundAt > job.createdAt)
+          return finish({ status: "cancelled", reason: "lead replied" });
+        // WhatsApp only allows free-form messages within 24 h of the lead's last message; outside
+        // it needs an approved template, which isn't supported yet (risk R5).
+        if (
+          conv.channel === "whatsapp" &&
+          (!conv.lastInboundAt || now.getTime() - conv.lastInboundAt.getTime() > 24 * 3_600_000)
+        )
+          return finish({
+            status: "cancelled",
+            reason: "WhatsApp 24-hour window closed (templates not supported yet)",
+          });
+        // The agent turn writes the nudge (and applies quiet hours itself), then schedules the next step.
+        await deps.producer.agent(orgId, conv.id, "follow_up", 0);
+        return finish({ status: "done" });
+      }
     }
   });
 }

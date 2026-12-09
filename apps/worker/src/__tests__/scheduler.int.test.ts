@@ -229,3 +229,87 @@ describe("quiet-hours release", () => {
     expect(calls).toEqual([{ kind: "agent", args: [orgId, conv!.id, "inbound", 0] }]);
   });
 });
+
+describe("follow-up jobs", () => {
+  async function due(
+    opts: {
+      channel?: "sms" | "whatsapp";
+      state?: "QUALIFYING" | "BOOKED";
+      control?: "ai" | "human";
+      repliedAfter?: boolean;
+      lastInboundHoursAgo?: number;
+    } = {},
+  ) {
+    const i = ++n;
+    const [lead] = await m((tx) =>
+      tx
+        .insert(s.leads)
+        .values({ organizationId: orgId, phone: `+1512555${String(6500 + i)}` })
+        .returning(),
+    );
+    const lastInboundAt = new Date(Date.now() - (opts.lastInboundHoursAgo ?? 2) * 3_600_000);
+    const [conv] = await m((tx) =>
+      tx
+        .insert(s.conversations)
+        .values({
+          organizationId: orgId,
+          leadId: lead!.id,
+          channel: opts.channel ?? "sms",
+          state: opts.state ?? "QUALIFYING",
+          control: opts.control ?? "ai",
+          lastInboundAt,
+        })
+        .returning(),
+    );
+    const [job] = await m((tx) =>
+      tx
+        .insert(s.scheduledJobs)
+        .values({
+          organizationId: orgId,
+          conversationId: conv!.id,
+          kind: "follow_up",
+          runAt: new Date(Date.now() - 1000),
+          dedupeKey: `fu-${i}`,
+          payload: { stepNo: 1, hint: "check in", sequenceId: "x" },
+        })
+        .returning(),
+    );
+    if (opts.repliedAfter)
+      await m((tx) =>
+        tx
+          .update(s.conversations)
+          .set({ lastInboundAt: new Date(job!.createdAt.getTime() + 60_000) })
+          .where(eq(s.conversations.id, conv!.id)),
+      );
+    return { convId: conv!.id, jobId: job!.id };
+  }
+  const process = (jobId: string) => processScheduled(depsAt(new Date().toISOString()), orgId, jobId);
+
+  it("hands a due follow-up to the agent", async () => {
+    calls.length = 0;
+    const d = await due();
+    expect(await process(d.jobId)).toEqual({ status: "done" });
+    expect(calls).toEqual([{ kind: "agent", args: [orgId, d.convId, "follow_up", 0] }]);
+  });
+
+  it.each([
+    ["the lead replied", { repliedAfter: true }, "lead replied"],
+    ["staff took over", { control: "human" as const }, "staff has control"],
+    ["the lead booked", { state: "BOOKED" as const }, "stage BOOKED"],
+    [
+      "WhatsApp window closed",
+      { channel: "whatsapp" as const, lastInboundHoursAgo: 30 },
+      "WhatsApp 24-hour window closed (templates not supported yet)",
+    ],
+  ])("cancels when %s", async (_name, opts, reason) => {
+    calls.length = 0;
+    const d = await due(opts);
+    expect(await process(d.jobId)).toEqual({ status: "cancelled", reason });
+    expect(calls).toEqual([]);
+  });
+
+  it("WhatsApp inside the 24-hour window is fine", async () => {
+    const d = await due({ channel: "whatsapp", lastInboundHoursAgo: 3 });
+    expect((await process(d.jobId)).status).toBe("done");
+  });
+});

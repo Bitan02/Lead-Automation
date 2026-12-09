@@ -68,6 +68,18 @@ export class MockLlm implements LlmProvider {
     }
 
     const done = new Set(toolResults(req).map((r) => r.name));
+
+    // Scheduled follow-up: one short nudge, tailored to the step, without calling tools.
+    if (h.followUpStep) {
+      const first = h.leadName ? ` ${h.leadName.split(" ")[0]}` : "";
+      const nudge =
+        h.followUpStep === 1
+          ? `Hi${first}, just checking in. ${h.offeredSlots.length ? "Would any of those times work for you?" : "Are you still looking? Happy to help whenever you're ready."}`
+          : h.followUpStep === 2
+            ? `Hi${first}, quick follow-up from ${h.businessName}. Is there anything I can answer for you?`
+            : `Hi${first}, I'll leave it here for now. Just reply anytime if you'd like help from ${h.businessName}.`;
+      return this.respond(nudge);
+    }
     const text = h.leadMessages.join(" \n ");
     const lower = text.toLowerCase();
 

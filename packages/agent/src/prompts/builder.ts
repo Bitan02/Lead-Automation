@@ -18,6 +18,8 @@ export interface PromptInput {
   trigger: string;
   injectionFlagged: boolean;
   upcomingAppointment?: string;
+  /** Set on a scheduled follow-up turn (the lead hasn't replied). */
+  followUp?: { stepNo: number; hint: string };
 }
 
 const CHANNEL_WORD: Record<Channel, string> = { sms: "SMS", whatsapp: "WhatsApp", email: "email" };
@@ -58,6 +60,13 @@ function localTime(now: Date, tz: string): string {
   }).format(now);
 }
 
+function startedBy(p: PromptInput): string {
+  if (p.trigger === "new_lead") return "a new lead form/inquiry (send the first message)";
+  if (p.followUp)
+    return `a scheduled follow-up (#${p.followUp.stepNo}): the lead hasn't replied to your last message. Send ONE short, friendly nudge${p.followUp.hint ? ` (${p.followUp.hint})` : ""}. Don't repeat your last message, don't pressure, and don't introduce facts that didn't come from a tool`;
+  return "the lead's latest message";
+}
+
 export function buildSystemPrompt(p: PromptInput): { system: string; version: string } {
   const stable = {
     business_name: p.settings.businessName,
@@ -75,7 +84,7 @@ export function buildSystemPrompt(p: PromptInput): { system: string; version: st
     .join(", ");
   const context = [
     `- Now: ${localTime(p.now, p.leadTz)} for the lead (${p.leadTz}); business time zone ${p.businessTz}.`,
-    `- Conversation stage: ${p.state}. Turn started by: ${p.trigger === "new_lead" ? "a new lead form/inquiry (send the first message)" : "the lead's latest message"}.`,
+    `- Conversation stage: ${p.state}. Turn started by: ${startedBy(p)}.`,
     `- Lead name: ${p.lead.name ?? "unknown"}. Known answers: ${known || "none yet"}.`,
     p.offeredSlots.length
       ? `- Times already offered (book only these ids): ${p.offeredSlots.map((s) => `${s.id} = ${s.label}`).join("; ")}.`
