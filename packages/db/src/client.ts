@@ -35,7 +35,7 @@ export interface Database {
    * LISTEN on a channel (system connection; reconnects automatically). Returns an unlisten
    * function. NOTIFY payloads are hints only: listeners must re-read state from tables.
    */
-  listen(channel: string, onNotify: () => void): Promise<() => Promise<void>>;
+  listen(channel: string, onNotify: (payload: string) => void): Promise<() => Promise<void>>;
   close(): Promise<void>;
 }
 
@@ -64,7 +64,7 @@ export function createDatabase(opts: DatabaseOptions): Database {
       await appSql`select 1`;
     },
     async listen(channel, onNotify) {
-      const sub = await systemSql.listen(channel, () => onNotify());
+      const sub = await systemSql.listen(channel, (payload) => onNotify(payload));
       return () => sub.unlisten();
     },
     async close() {

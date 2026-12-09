@@ -20,6 +20,10 @@ import { registerCsrf } from "./plugins/csrf";
 import { registerErrorHandler } from "./plugins/errors";
 import { createTenantGuard } from "./plugins/tenant";
 import { adminRoutes } from "./routes/admin";
+import { analyticsRoutes } from "./routes/analytics";
+import { eventRoutes, InboxHub } from "./routes/events";
+import { sandboxRoutes } from "./routes/sandbox";
+import { settingsRoutes } from "./routes/settings";
 import { conversationRoutes } from "./routes/conversations";
 import { healthRoutes } from "./routes/health";
 import { integrationRoutes, type IntegrationDeps } from "./routes/integrations";
@@ -126,6 +130,14 @@ export async function buildServer(deps: ServerDeps) {
   await app.register(leadRoutes({ db: deps.db, requireTenant }));
   await app.register(conversationRoutes({ db: deps.db, producer: deps.producer, requireTenant }));
   await app.register(adminRoutes({ db: deps.db, producer: deps.producer, requireTenant }));
+  await app.register(settingsRoutes({ db: deps.db, requireTenant }));
+  await app.register(analyticsRoutes({ db: deps.db, requireTenant }));
+  await app.register(sandboxRoutes({ db: deps.db, producer: deps.producer, requireTenant }));
+
+  const hub = new InboxHub(deps.db, deps.logger);
+  await hub.start();
+  app.addHook("onClose", () => hub.stop());
+  await app.register(eventRoutes({ hub, requireTenant }));
   await app.register(
     integrationRoutes({
       db: deps.db,

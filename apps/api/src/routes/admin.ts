@@ -163,6 +163,80 @@ export const adminRoutes =
       },
     );
 
+    app.get(
+      "/v1/admin/agent-runs",
+      {
+        preHandler: deps.requireTenant({ admin: ["read"] }),
+        schema: {
+          tags: ["admin"],
+          summary: "Recent AI turns across conversations, newest first (with trace ids)",
+          querystring: z.object({
+            outcome: z
+              .enum(["replied", "handoff", "guardrail_blocked", "error", "skipped", "opted_out"])
+              .optional(),
+            limit: z.coerce.number().int().min(1).max(100).default(50),
+            before: z.coerce.date().optional(),
+          }),
+          response: {
+            200: z.object({
+              items: z.array(
+                z.object({
+                  id: z.uuid(),
+                  conversationId: z.uuid(),
+                  leadName: z.string().nullable(),
+                  sandbox: z.boolean(),
+                  trigger: z.string(),
+                  model: z.string(),
+                  outcome: z.string().nullable(),
+                  stateBefore: z.string(),
+                  stateAfter: z.string().nullable(),
+                  latencyMs: z.number().int().nullable(),
+                  costMicros: z.number().int(),
+                  error: z.string().nullable(),
+                  traceId: z.string().nullable(),
+                  createdAt: z.date(),
+                }),
+              ),
+            }),
+          },
+        },
+      },
+      async (req) => {
+        const { outcome, limit, before } = req.query;
+        const items = await deps.db.withTenant(req.tenant!.orgId, (tx) =>
+          tx
+            .select({
+              id: s.agentRuns.id,
+              conversationId: s.agentRuns.conversationId,
+              leadName: s.leads.name,
+              sandbox: s.leads.isSandbox,
+              trigger: s.agentRuns.trigger,
+              model: s.agentRuns.model,
+              outcome: s.agentRuns.outcome,
+              stateBefore: s.agentRuns.stateBefore,
+              stateAfter: s.agentRuns.stateAfter,
+              latencyMs: s.agentRuns.latencyMs,
+              costMicros: s.agentRuns.costMicros,
+              error: s.agentRuns.error,
+              traceId: s.agentRuns.traceId,
+              createdAt: s.agentRuns.createdAt,
+            })
+            .from(s.agentRuns)
+            .innerJoin(s.conversations, eq(s.conversations.id, s.agentRuns.conversationId))
+            .innerJoin(s.leads, eq(s.leads.id, s.conversations.leadId))
+            .where(
+              and(
+                outcome ? eq(s.agentRuns.outcome, outcome) : undefined,
+                before ? lt(s.agentRuns.createdAt, before) : undefined,
+              ),
+            )
+            .orderBy(desc(s.agentRuns.createdAt))
+            .limit(limit),
+        );
+        return { items };
+      },
+    );
+
     app.post(
       "/v1/admin/webhook-events/:id/replay",
       {

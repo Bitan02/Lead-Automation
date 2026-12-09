@@ -1,4 +1,4 @@
-import { and, createDatabase, eq, schema as s, type Database } from "@repo/db";
+import { and, createDatabase, eq, inArray, schema as s, type Database } from "@repo/db";
 import { seed, startTestDatabase, withMigrator, type TestDatabase } from "@repo/db/testing";
 import { MockCalendar } from "@repo/integrations";
 import { RetryableError } from "@repo/shared";
@@ -42,6 +42,7 @@ async function conversation(
     optedOut?: boolean;
     fields?: Record<string, unknown>;
     name?: string;
+    sandbox?: boolean;
   } = {},
 ) {
   const phone = `+1512555${String(3000 + ++n).padStart(4, "0")}`;
@@ -54,6 +55,7 @@ async function conversation(
         name: opts.name ?? null,
         fields: opts.fields ?? {},
         optedOutAt: opts.optedOut ? NOW : null,
+        isSandbox: opts.sandbox ?? false,
       })
       .returning(),
   );
@@ -685,5 +687,47 @@ describe("follow-up sequences", () => {
     await say(convId, "I want to talk to a real person");
     expect((await run(deps(), convId)).outcome).toBe("handoff");
     expect((await followUps(convId)).filter((j) => j.status === "scheduled")).toHaveLength(0);
+  });
+});
+
+describe("sandbox (dashboard test chat)", () => {
+  it("books on a private calendar and sends, schedules, syncs and alerts nothing", async () => {
+    const d = deps();
+    const { convId, leadId } = await conversation({
+      sandbox: true,
+      messages: ["We want to buy in Austin, budget around $450k, hoping to move in 2 months"],
+    });
+    const r1 = await run(d, convId);
+    expect(r1.outcome).toBe("replied");
+    await say(convId, "the first one works");
+    const r2 = await run(d, convId);
+    expect(r2.stateAfter).toBe("BOOKED");
+    const [appt] = await m((tx) => tx.select().from(s.appointments).where(eq(s.appointments.leadId, leadId)));
+    expect(appt).toMatchObject({ status: "confirmed", calendarKey: `sandbox:${orgId}` });
+
+    await say(convId, "can I talk to a real person");
+    expect((await run(d, convId)).outcome).toBe("handoff");
+
+    const outs = await outbound(convId);
+    expect(outs.length).toBeGreaterThanOrEqual(3);
+    expect(outs.every((o) => o.status === "delivered")).toBe(true);
+    const jobs = await m((tx) =>
+      tx.select().from(s.scheduledJobs).where(eq(s.scheduledJobs.conversationId, convId)),
+    );
+    expect(jobs).toEqual([]);
+    const rows = await m((tx) => tx.select().from(s.outbox).where(eq(s.outbox.organizationId, orgId)));
+    const mine = rows.filter(
+      (o) => JSON.stringify(o.payload).includes(convId) || JSON.stringify(o.payload).includes(leadId),
+    );
+    expect(mine).toEqual([]);
+    const [h] = await m((tx) => tx.select().from(s.handoffs).where(eq(s.handoffs.conversationId, convId)));
+    expect(
+      await m((tx) =>
+        tx
+          .select()
+          .from(s.outbox)
+          .where(inArray(s.outbox.idempotencyKey, [`notify:handoff:${h!.id}`, `crm:handoff:${h!.id}`])),
+      ),
+    ).toEqual([]);
   });
 });

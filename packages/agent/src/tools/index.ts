@@ -441,11 +441,12 @@ async function book(ctx: ToolContext, slotId: string, mode: "book" | "reschedule
     .update(s.appointments)
     .set({ status: "confirmed", providerEventId: ev.eventId })
     .where(eq(s.appointments.id, appointmentId));
-  await scheduleReminders(
-    ctx.tx,
-    { organizationId: ctx.orgId, appointmentId, conversationId: ctx.conversation.id, startsAt: start },
-    ctx.now,
-  );
+  if (!ctx.sandbox)
+    await scheduleReminders(
+      ctx.tx,
+      { organizationId: ctx.orgId, appointmentId, conversationId: ctx.conversation.id, startsAt: start },
+      ctx.now,
+    );
   if (existing) {
     await ctx.tx
       .update(s.appointments)

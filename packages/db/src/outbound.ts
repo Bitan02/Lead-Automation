@@ -164,6 +164,8 @@ export async function openHandoff(
     reason: HandoffReason;
     detail?: string | null;
     notify?: boolean;
+    /** Test chat: no alert, no CRM note. */
+    sandbox?: boolean;
   },
 ): Promise<{ handoffId: string }> {
   const [h] = await tx
@@ -175,6 +177,7 @@ export async function openHandoff(
       detail: a.detail,
     })
     .returning({ id: s.handoffs.id });
+  if (a.sandbox) return { handoffId: h!.id };
   await queueCrmSync(tx, { organizationId: a.organizationId, handoffId: h!.id, key: `handoff:${h!.id}` });
   if (a.notify !== false) {
     const payload: StaffNotification = { event: "handoff", handoffId: h!.id };

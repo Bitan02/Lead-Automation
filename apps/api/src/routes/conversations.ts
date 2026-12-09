@@ -3,7 +3,10 @@ import {
   and,
   desc,
   eq,
+  ilike,
+  inArray,
   lt,
+  or,
   queueOutboundMessage,
   schema as s,
   sql,
@@ -47,6 +50,47 @@ const Message = z.object({
 });
 
 const IdParams = z.object({ id: z.uuid() });
+
+/** Case-insensitive match on the lead's name, email or phone digits. */
+export function leadMatches(q: string) {
+  const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const digits = q.replace(/\D/g, "");
+  return or(
+    ilike(s.leads.name, like),
+    ilike(s.leads.email, like),
+    digits.length >= 3 ? ilike(s.leads.phone, `%${digits}%`) : undefined,
+  );
+}
+
+const ToolCall = z.object({
+  name: z.string(),
+  input: z.unknown(),
+  output: z.unknown(),
+  status: z.enum(["ok", "error", "rejected"]),
+  latencyMs: z.number().int().nullable(),
+});
+
+const AgentRun = z.object({
+  id: z.uuid(),
+  trigger: z.string(),
+  provider: z.string(),
+  model: z.string(),
+  promptVersion: z.string(),
+  stateBefore: z.enum(CONVERSATION_STATES),
+  stateAfter: z.enum(CONVERSATION_STATES).nullable(),
+  outcome: z.string().nullable(),
+  confidence: z.number().nullable(),
+  inputTokens: z.number().int(),
+  outputTokens: z.number().int(),
+  costMicros: z.number().int(),
+  latencyMs: z.number().int().nullable(),
+  output: z.record(z.string(), z.unknown()).nullable(),
+  guardrailResults: z.array(z.record(z.string(), z.unknown())),
+  error: z.string().nullable(),
+  traceId: z.string().nullable(),
+  createdAt: z.date(),
+  tools: z.array(ToolCall),
+});
 
 const conversationSelect = {
   id: s.conversations.id,
@@ -148,12 +192,15 @@ export const conversationRoutes =
             limit: z.coerce.number().int().min(1).max(100).default(25),
             before: z.coerce.date().optional(),
             control: z.enum(["ai", "human"]).optional(),
+            state: z.enum(CONVERSATION_STATES).optional(),
+            /** Matches the lead's name, phone or email. */
+            q: z.string().trim().min(1).max(100).optional(),
           }),
           response: { 200: z.object({ items: z.array(Conversation), nextBefore: z.date().nullable() }) },
         },
       },
       async (req) => {
-        const { limit, before, control } = req.query;
+        const { limit, before, control, state, q } = req.query;
         const rows = await deps.db.withTenant(req.tenant!.orgId, (tx) =>
           tx
             .select(conversationSelect)
@@ -163,6 +210,9 @@ export const conversationRoutes =
               and(
                 before ? lt(s.conversations.updatedAt, before) : undefined,
                 control ? eq(s.conversations.control, control) : undefined,
+                state ? eq(s.conversations.state, state) : undefined,
+                q ? leadMatches(q) : undefined,
+                eq(s.leads.isSandbox, false),
               ),
             )
             .orderBy(desc(s.conversations.updatedAt))
@@ -260,6 +310,74 @@ export const conversationRoutes =
           return r;
         });
         return reply.status(202).send({ messageId: result.messageId, duplicate: result.duplicate });
+      },
+    );
+
+    app.get(
+      "/v1/conversations/:id/runs",
+      {
+        preHandler: deps.requireTenant({ conversation: ["read"] }),
+        schema: {
+          tags: ["conversations"],
+          summary:
+            "The AI's turns on this conversation (newest first): what it saw, the tools it called, why it replied",
+          params: IdParams,
+          querystring: z.object({ limit: z.coerce.number().int().min(1).max(50).default(20) }),
+          response: { 200: z.object({ items: z.array(AgentRun) }) },
+        },
+      },
+      async (req) => {
+        return deps.db.withTenant(req.tenant!.orgId, async (tx) => {
+          const runs = await tx
+            .select()
+            .from(s.agentRuns)
+            .where(eq(s.agentRuns.conversationId, req.params.id))
+            .orderBy(desc(s.agentRuns.createdAt))
+            .limit(req.query.limit);
+          const calls = runs.length
+            ? await tx
+                .select()
+                .from(s.toolCalls)
+                .where(
+                  inArray(
+                    s.toolCalls.agentRunId,
+                    runs.map((r) => r.id),
+                  ),
+                )
+                .orderBy(s.toolCalls.seq)
+            : [];
+          return {
+            items: runs.map((r) => ({
+              id: r.id,
+              trigger: r.trigger,
+              provider: r.provider,
+              model: r.model,
+              promptVersion: r.promptVersion,
+              stateBefore: r.stateBefore,
+              stateAfter: r.stateAfter,
+              outcome: r.outcome,
+              confidence: r.confidence,
+              inputTokens: r.inputTokens,
+              outputTokens: r.outputTokens,
+              costMicros: r.costMicros,
+              latencyMs: r.latencyMs,
+              output: r.output ?? null,
+              guardrailResults: r.guardrailResults,
+              error: r.error,
+              traceId: r.traceId,
+              createdAt: r.createdAt,
+              tools: calls
+                .filter((c) => c.agentRunId === r.id)
+                .map((c) => ({
+                  name: c.name,
+                  input: c.input,
+                  output: c.output,
+                  status: c.status,
+                  latencyMs: c.latencyMs,
+                })),
+            })),
+          };
+        });
       },
     );
 

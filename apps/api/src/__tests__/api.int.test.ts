@@ -49,7 +49,7 @@ class Client {
   cookies = new Map<string, string>();
   constructor(private readonly server: App) {}
   async req(
-    method: "GET" | "POST" | "PATCH" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     url: string,
     body?: unknown,
     headers: Record<string, string> = {},
@@ -842,5 +842,352 @@ describe("CRM integration: HubSpot", () => {
     } finally {
       fakeGoogle.handler = prev;
     }
+  });
+});
+
+describe("dashboard: onboarding and settings", () => {
+  let A: Awaited<ReturnType<typeof signUpWithOrg>>;
+  beforeAll(async () => {
+    A = await signUpWithOrg("Fresh Dental", "fresh-dental");
+  });
+
+  const agent = {
+    businessName: "Fresh Dental",
+    businessSummary: "A family dental clinic in Denver.",
+    tone: "warm and brief",
+    discloseAi: true,
+    hardRules: ["Never quote treatment prices."],
+    quietHours: { start: "21:00", end: "08:00", replyGraceMinutes: 5 },
+    smsMaxChars: 320,
+    handoffConfidenceThreshold: 55,
+    handoffNotifyEmails: ["front@fresh.test"],
+  };
+  const weekday = [{ start: "09:00", end: "17:00" }];
+  const rule = {
+    meetingType: "New patient visit",
+    durationMin: 45,
+    bufferBeforeMin: 0,
+    bufferAfterMin: 15,
+    workingHours: { "1": weekday, "2": weekday, "3": weekday },
+    minNoticeMin: 120,
+    maxDaysAhead: 21,
+  };
+
+  it("a new organization starts unconfigured and can't finish onboarding early", async () => {
+    expect((await A.client.req("GET", "/v1/me")).json().organization.onboardedAt).toBeNull();
+    const s0 = (await A.client.req("GET", "/v1/settings")).json();
+    expect(s0).toMatchObject({ agent: null, questions: [], bookingRule: null, knowledge: [] });
+    const early = await A.client.req("POST", "/v1/onboarding/complete");
+    expect(early.status).toBe(422);
+    expect(early.json().error.message).toBe(
+      "Still needed: business profile, qualification questions, booking hours",
+    );
+  });
+
+  it("validates settings", async () => {
+    const bad = await A.client.req("PUT", "/v1/settings/qualification", {
+      questions: [{ key: "Insurance?", prompt: "Which insurance?", type: "enum", required: true }],
+    });
+    expect(bad.status).toBe(400);
+    const dupe = await A.client.req("PUT", "/v1/settings/qualification", {
+      questions: [
+        { key: "a", prompt: "First?", type: "text", required: true },
+        { key: "a", prompt: "Second?", type: "text", required: true },
+      ],
+    });
+    expect(dupe.status).toBe(400);
+    const hours = await A.client.req("PUT", "/v1/settings/booking-rule", {
+      ...rule,
+      workingHours: { "1": [{ start: "17:00", end: "09:00" }] },
+    });
+    expect(hours.status).toBe(400);
+  });
+
+  it("saves each step, then finishing adds a form source and default follow-ups", async () => {
+    expect((await A.client.req("PUT", "/v1/settings/agent", agent)).status).toBe(200);
+    expect(
+      (
+        await A.client.req("PUT", "/v1/settings/qualification", {
+          questions: [
+            {
+              key: "reason",
+              prompt: "What brings you in?",
+              type: "enum",
+              options: ["cleaning", "pain", "other"],
+              required: true,
+            },
+            { key: "insured", prompt: "Do you have dental insurance?", type: "boolean", required: false },
+          ],
+        })
+      ).status,
+    ).toBe(200);
+    const put1 = await A.client.req("PUT", "/v1/settings/booking-rule", rule);
+    expect(put1.status).toBe(200);
+    const r1 = put1.json();
+    // Saving again updates the same rule (appointments reference it).
+    const r2 = (await A.client.req("PUT", "/v1/settings/booking-rule", { ...rule, durationMin: 60 })).json();
+    expect(r2.id).toBe(r1.id);
+    const doc = await A.client.req("POST", "/v1/settings/knowledge", {
+      title: "Hours",
+      body: "Open Monday to Wednesday, 9am to 5pm.\n\nParking is free behind the building.",
+    });
+    expect(doc.status).toBe(201);
+
+    const done = await A.client.req("POST", "/v1/onboarding/complete");
+    expect(done.status).toBe(200);
+    const s1 = done.json();
+    expect(s1.organization.onboardedAt).not.toBeNull();
+    expect(s1.agent).toEqual(agent);
+    expect(s1.bookingRule).toMatchObject({ durationMin: 60, meetingType: "New patient visit" });
+    expect(s1.followUps).toMatchObject({
+      active: true,
+      steps: [{ delayMinutes: 1440 }, { delayMinutes: 4320 }, { delayMinutes: 10080 }],
+    });
+    expect(s1.leadSources).toEqual([
+      expect.objectContaining({ kind: "form", name: "Website form", active: true }),
+    ]);
+    expect(s1.knowledge).toEqual([expect.objectContaining({ title: "Hours" })]);
+    const chunks = await withMigrator(tdb.migratorUrl, (tx) =>
+      tx
+        .select()
+        .from(schema.kbChunks)
+        .where(eq(schema.kbChunks.documentId, doc.json().id as string)),
+    );
+    expect(chunks.length).toBeGreaterThan(0);
+
+    // Follow-ups can be edited and turned off.
+    const fu = await A.client.req("PUT", "/v1/settings/follow-ups", {
+      active: false,
+      steps: [{ delayMinutes: 120, templateHint: "quick nudge" }],
+    });
+    expect(fu.status).toBe(200);
+    expect((await A.client.req("GET", "/v1/settings")).json().followUps).toMatchObject({
+      active: false,
+      steps: [{ delayMinutes: 120 }],
+    });
+
+    // Deleting a document removes its chunks too.
+    expect((await A.client.req("DELETE", `/v1/settings/knowledge/${doc.json().id}`)).status).toBe(204);
+    expect((await A.client.req("GET", "/v1/settings")).json().knowledge).toEqual([]);
+  });
+
+  it("the test chat stores a sandbox lead, queues the agent and stays out of the inbox and leads", async () => {
+    const r = await A.client.req("POST", "/v1/sandbox/messages", { body: "Hi, do you take new patients?" });
+    expect(r.status).toBe(202);
+    const convId = r.json().conversationId as string;
+    expect((await A.client.req("GET", "/v1/sandbox")).json()).toEqual({ conversationId: convId });
+    const again = await A.client.req("POST", "/v1/sandbox/messages", { body: "And on Saturdays?" });
+    expect(again.json().conversationId).toBe(convId);
+
+    const thread = (await A.client.req("GET", `/v1/conversations/${convId}`)).json();
+    expect(thread.messages.map((m: { body: string }) => m.body)).toEqual([
+      "Hi, do you take new patients?",
+      "And on Saturdays?",
+    ]);
+    const jobs = await pipeline.producer.queue(QUEUES.agent).getJobs(["delayed", "waiting"]);
+    expect(
+      jobs.some((j) => (j.data as { data: { conversationId: string } }).data.conversationId === convId),
+    ).toBe(true);
+
+    expect((await A.client.req("GET", "/v1/conversations")).json().items).toEqual([]);
+    expect((await A.client.req("GET", "/v1/leads")).json().items).toEqual([]);
+
+    expect((await A.client.req("DELETE", "/v1/sandbox")).status).toBe(204);
+    expect((await A.client.req("GET", "/v1/sandbox")).json()).toEqual({ conversationId: null });
+  });
+});
+
+describe("dashboard: leads, reasoning, analytics and live events", () => {
+  let A: Awaited<ReturnType<typeof signUpWithOrg>>;
+  let convId: string;
+  let leadId: string;
+  beforeAll(async () => {
+    A = await signUpWithOrg("Numbers Co", "numbers-co");
+    const m = <T>(fn: Parameters<typeof withMigrator<T>>[1]) => withMigrator(tdb.migratorUrl, fn);
+    const [lead] = await m((tx) =>
+      tx
+        .insert(schema.leads)
+        .values({
+          organizationId: A.orgId,
+          name: "Robin Park",
+          phone: "+13035550142",
+          stage: "BOOKED",
+          fields: { reason: "cleaning" },
+        })
+        .returning(),
+    );
+    leadId = lead!.id;
+    await m((tx) =>
+      tx.insert(schema.leads).values({ organizationId: A.orgId, name: "Sam Other", email: "sam@x.test" }),
+    );
+    const [conv] = await m((tx) =>
+      tx
+        .insert(schema.conversations)
+        .values({ organizationId: A.orgId, leadId, channel: "sms", state: "BOOKED" })
+        .returning(),
+    );
+    convId = conv!.id;
+    const t0 = Date.now() - 3600_000;
+    const msg = (direction: "in" | "out", author: "lead" | "ai", body: string, at: number) => ({
+      organizationId: A.orgId,
+      conversationId: convId,
+      direction,
+      channel: "sms" as const,
+      author,
+      body,
+      status: direction === "in" ? ("received" as const) : ("delivered" as const),
+      createdAt: new Date(at),
+    });
+    await m((tx) =>
+      tx
+        .insert(schema.messages)
+        .values([
+          msg("in", "lead", "Hi, I need a cleaning", t0),
+          msg("out", "ai", "Happy to help! When works?", t0 + 20_000),
+          msg("in", "lead", "Tuesday morning", t0 + 60_000),
+        ]),
+    );
+    const [run] = await m((tx) =>
+      tx
+        .insert(schema.agentRuns)
+        .values({
+          organizationId: A.orgId,
+          conversationId: convId,
+          trigger: "inbound",
+          provider: "mock",
+          model: "mock-1",
+          promptVersion: "1.0.0",
+          stateBefore: "QUALIFYING",
+          stateAfter: "BOOKED",
+          outcome: "replied",
+          confidence: 0.9,
+          costMicros: 1200,
+          output: { reply: "Booked!", extracted_fields: { reason: "cleaning" } },
+        })
+        .returning(),
+    );
+    await m((tx) =>
+      tx.insert(schema.toolCalls).values({
+        organizationId: A.orgId,
+        agentRunId: run!.id,
+        seq: 1,
+        name: "book_slot",
+        input: { slot_id: "s1" },
+        output: { ok: true },
+        status: "ok",
+        latencyMs: 40,
+      }),
+    );
+    const [ruleRow] = await m((tx) =>
+      tx
+        .insert(schema.bookingRules)
+        .values({ organizationId: A.orgId, meetingType: "Cleaning", workingHours: {} })
+        .returning(),
+    );
+    const start = new Date(Date.now() + 86_400_000);
+    await m((tx) =>
+      tx.insert(schema.appointments).values({
+        organizationId: A.orgId,
+        leadId,
+        conversationId: convId,
+        bookingRuleId: ruleRow!.id,
+        calendarKey: "mock:numbers",
+        startsAt: start,
+        endsAt: new Date(start.getTime() + 1_800_000),
+        leadTimezone: "America/Denver",
+        status: "confirmed",
+        idempotencyKey: "numbers-1",
+      }),
+    );
+  });
+
+  it("searches leads and shows one with its conversations and appointments", async () => {
+    const byPhone = (await A.client.req("GET", "/v1/leads?q=555-0142")).json().items;
+    expect(byPhone.map((l: { name: string }) => l.name)).toEqual(["Robin Park"]);
+    expect((await A.client.req("GET", "/v1/leads?q=SAM")).json().items).toHaveLength(1);
+    expect((await A.client.req("GET", "/v1/leads?q=100%25")).json().items).toHaveLength(0);
+    const d = (await A.client.req("GET", `/v1/leads/${leadId}`)).json();
+    expect(d).toMatchObject({
+      name: "Robin Park",
+      fields: { reason: "cleaning" },
+      optedOut: false,
+      conversations: [{ id: convId, state: "BOOKED" }],
+      appointments: [{ status: "confirmed", meetingType: "Cleaning" }],
+    });
+    expect((await A.client.req("GET", "/v1/conversations?q=robin")).json().items).toHaveLength(1);
+    expect((await A.client.req("GET", "/v1/conversations?state=HANDOFF")).json().items).toHaveLength(0);
+  });
+
+  it("shows the AI's reasoning: each turn with its tool calls", async () => {
+    const runs = (await A.client.req("GET", `/v1/conversations/${convId}/runs`)).json().items;
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      stateBefore: "QUALIFYING",
+      stateAfter: "BOOKED",
+      output: { reply: "Booked!" },
+      tools: [{ name: "book_slot", status: "ok", input: { slot_id: "s1" } }],
+    });
+    const admin = (await A.client.req("GET", "/v1/admin/agent-runs")).json().items;
+    expect(admin[0]).toMatchObject({ conversationId: convId, leadName: "Robin Park", sandbox: false });
+  });
+
+  it("computes speed to lead, the funnel and AI cost", async () => {
+    const a = (await A.client.req("GET", "/v1/analytics?days=7")).json();
+    expect(a.leads).toBe(2);
+    expect(a.firstResponse).toEqual({ answered: 1, medianSeconds: 20, p90Seconds: 20, within60sPct: 100 });
+    expect(a.funnel).toEqual({ leads: 2, replied: 1, qualified: 1, booked: 1 });
+    expect(a.ai.runs).toBe(1);
+    expect(a.ai.costUsd).toBeCloseTo(0.0012);
+    expect(a.daily.length).toBeGreaterThanOrEqual(7);
+    expect(a.daily.reduce((n: number, d: { leads: number }) => n + d.leads, 0)).toBe(2);
+    expect(a.bySource).toEqual([{ source: "Direct message", leads: 2 }]);
+  });
+
+  it("streams a change event when a conversation changes, only to its own tenant", async () => {
+    const B = await signUpWithOrg("Other Co", "other-co-sse");
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    const open = async (c: typeof A.client) => {
+      const ctrl = new AbortController();
+      const res = await fetch(`${address}/v1/events`, {
+        headers: { cookie: [...c.cookies].map(([k, v]) => `${k}=${v}`).join("; "), origin: WEB },
+        signal: ctrl.signal,
+      });
+      expect(res.headers.get("content-type")).toContain("text/event-stream");
+      const reader = res.body!.getReader();
+      let text = "";
+      const until = async (needle: string, ms: number) => {
+        const end = Date.now() + ms;
+        while (!text.includes(needle) && Date.now() < end) {
+          const chunk = await Promise.race([
+            reader.read(),
+            new Promise<null>((r) => setTimeout(() => r(null), end - Date.now())),
+          ]);
+          if (!chunk || chunk.done) break;
+          text += new TextDecoder().decode(chunk.value);
+        }
+        return text;
+      };
+      return { until, close: () => ctrl.abort() };
+    };
+    const a = await open(A.client);
+    const b = await open(B.client);
+    await a.until("retry:", 2000);
+    await withMigrator(tdb.migratorUrl, (tx) =>
+      tx.insert(schema.messages).values({
+        organizationId: A.orgId,
+        conversationId: convId,
+        direction: "in",
+        channel: "sms",
+        author: "lead",
+        body: "one more thing",
+        status: "received",
+      }),
+    );
+    const got = await a.until("event: change", 3000);
+    expect(got).toContain(`"conversationId":"${convId}"`);
+    expect(got).toContain('"messages"');
+    expect(await b.until("event: change", 500)).not.toContain("event: change");
+    a.close();
+    b.close();
   });
 });

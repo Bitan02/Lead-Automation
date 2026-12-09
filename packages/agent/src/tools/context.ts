@@ -27,6 +27,8 @@ export interface ToolContext {
   calendar: CalendarAdapter;
   /** Our key for that calendar (appointments.calendar_key). */
   calendarKey: string;
+  /** Test chat from the dashboard: book on a private mock calendar, schedule nothing. */
+  sandbox?: boolean;
   /** Current state; tools read it and record causes, the runner applies them. */
   state: ConversationState;
   causes: Cause[];

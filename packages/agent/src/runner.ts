@@ -20,7 +20,7 @@ import {
   queueOutboxJob,
   type StaffNotification,
 } from "@repo/db";
-import type { CalendarAdapter } from "@repo/integrations";
+import { MockCalendar, type CalendarAdapter } from "@repo/integrations";
 import type { AgentTrigger, Producer } from "@repo/queue";
 import { RetryableError, type ConversationState } from "@repo/shared";
 import type { Logger } from "@repo/shared/logger";
@@ -53,6 +53,9 @@ import { buildSystemPrompt } from "./prompts/builder";
 import { RESPOND_DESCRIPTION, RespondInput } from "./respond";
 import { agentRuns, nextState, suggestionCause, toolsFor, type Cause, type ToolName } from "./state-machine";
 import { TOOLS, type HandoffReason, type ToolContext } from "./tools";
+
+/** Free/busy for test chats: an empty calendar shared by every tenant's sandbox. */
+const SANDBOX_CALENDAR = new MockCalendar();
 
 export interface AgentDeps {
   db: Database;
@@ -234,6 +237,9 @@ async function turn(
     }
   }
 
+  // The dashboard's test chat runs in sandbox mode whatever triggered it.
+  if (lead.isSandbox && !input.sandbox) input = { ...input, sandbox: true };
+
   const leadTz = lead.timezone ?? org.timezone;
   const lastInbound = unprocessed.at(-1)?.createdAt ?? conv.lastInboundAt;
   if (!input.sandbox) {
@@ -292,11 +298,13 @@ async function turn(
     .orderBy(s.bookingRules.createdAt)
     .limit(1);
   const calIntegration = await loadCalendarIntegration(tx, rule?.calendarIntegrationId);
-  const calendar =
-    deps.calendar ??
-    (calIntegration && deps.calendars
-      ? deps.calendars(calIntegration)
-      : new UnavailableCalendar("No calendar is connected; a team member will follow up to book."));
+  // Dashboard test leads book on a private calendar; evals and the simulator use the one they pass.
+  const calendar = lead.isSandbox
+    ? (deps.calendar ?? SANDBOX_CALENDAR)
+    : (deps.calendar ??
+      (calIntegration && deps.calendars
+        ? deps.calendars(calIntegration)
+        : new UnavailableCalendar("No calendar is connected; a team member will follow up to book.")));
 
   const ctx: ToolContext = {
     tx,
@@ -309,7 +317,9 @@ async function turn(
     settings,
     questions,
     calendar,
-    calendarKey: calendarKeyOf(calIntegration, input.orgId),
+    // Test-chat bookings never hold a time on the real calendar.
+    calendarKey: lead.isSandbox ? `sandbox:${input.orgId}` : calendarKeyOf(calIntegration, input.orgId),
+    sandbox: input.sandbox,
     state,
     causes,
     facts: [settings.businessSummary, ...settings.hardRules],
@@ -744,6 +754,7 @@ async function finish(
       conversationId: conv.id,
       reason: handoff.reason,
       detail: handoff.detail,
+      sandbox: input.sandbox,
     });
     ctx.causes.push("handoff");
   }

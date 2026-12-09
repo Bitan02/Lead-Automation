@@ -42,6 +42,8 @@ export const organizations = pgTable(
     /** IANA zone used for working hours and analytics, e.g. America/Chicago. */
     timezone: text("timezone").notNull().default("America/New_York"),
     monthlyLlmBudgetCents: integer("monthly_llm_budget_cents").notNull().default(2000),
+    /** Set when the owner finishes the onboarding wizard. */
+    onboardedAt: tstz("onboarded_at"),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("organizations_slug_uq").on(t.slug), ...tenantPolicies(t.id, "organizations")],

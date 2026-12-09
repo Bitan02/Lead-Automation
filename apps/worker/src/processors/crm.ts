@@ -103,6 +103,7 @@ export async function processCrmSync(
     const leadId = p.leadId ?? appt?.leadId ?? handoff?.leadId;
     const [lead] = leadId ? await tx.select().from(s.leads).where(eq(s.leads.id, leadId)) : [];
     if (!lead) return { skip: "lead deleted" };
+    if (lead.isSandbox) return { skip: "sandbox lead" };
     const [rule] = appt
       ? await tx.select().from(s.bookingRules).where(eq(s.bookingRules.id, appt.bookingRuleId))
       : [];

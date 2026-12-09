@@ -10,6 +10,8 @@ const Organization = z.object({
   slug: z.string(),
   timezone: z.string(),
   monthlyLlmBudgetCents: z.number().int(),
+  /** Null until the onboarding wizard is finished. */
+  onboardedAt: z.date().nullable(),
 });
 
 export const meRoutes =

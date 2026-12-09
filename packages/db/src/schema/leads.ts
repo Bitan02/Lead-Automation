@@ -1,6 +1,6 @@
 import { APPOINTMENT_STATUSES, CHANNELS, CONVERSATION_STATES, MESSAGE_STATUSES } from "@repo/shared";
 import { sql } from "drizzle-orm";
-import { index, integer, jsonb, pgTable, real, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgTable, real, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { createdAt, pk, tenantPolicies, tstz, updatedAt } from "./_helpers";
 import { organizations, users } from "./auth";
 import { bookingRules, leadSources } from "./settings";
@@ -30,6 +30,8 @@ export const leads = pgTable(
     /** The lead's deal in the CRM, once it qualifies. */
     crmDealId: text("crm_deal_id"),
     optedOutAt: tstz("opted_out_at"),
+    /** The dashboard's test chat: never messaged, synced, counted or listed. */
+    isSandbox: boolean("is_sandbox").notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

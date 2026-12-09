@@ -48,7 +48,13 @@ export async function seed(
     return await db.transaction(async (tx) => {
       const [org] = await tx
         .insert(s.organizations)
-        .values({ name, slug, timezone: "America/Chicago", monthlyLlmBudgetCents: 2000 })
+        .values({
+          name,
+          slug,
+          timezone: "America/Chicago",
+          monthlyLlmBudgetCents: 2000,
+          onboardedAt: new Date(),
+        })
         .returning();
       const orgId = org!.id;
 

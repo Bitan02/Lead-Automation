@@ -36,6 +36,13 @@
       "when": 1796835652775,
       "tag": "0004_crm",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796838876903,
+      "tag": "0005_dashboard",
+      "breakpoints": true
     }
   ]
 }
