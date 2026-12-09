@@ -4,7 +4,11 @@ export interface Interval {
 }
 
 export interface CalendarEvent {
-  /** Our appointment id: providers that accept client ids make the create idempotent. */
+  /**
+   * Stable event id derived from the booking's idempotency key (lowercase hex, valid as a Google
+   * Calendar client id). The same booking retried after a rollback reuses it, so it never
+   * creates a second event.
+   */
   id: string;
   calendarKey: string;
   start: Date;
@@ -21,4 +25,6 @@ export interface CalendarAdapter {
   /** Creating the same event id twice returns the existing event. */
   createEvent(e: CalendarEvent): Promise<{ eventId: string }>;
   cancelEvent(calendarKey: string, eventId: string): Promise<void>;
+  /** Our own event by id, if it exists (a retry finding the event it created before). */
+  findEvent(calendarKey: string, eventId: string): Promise<{ eventId: string } | null>;
 }

@@ -181,6 +181,37 @@ describe("qualify and book", () => {
     expect(cal.calls.filter((c) => c.op === "createEvent")).toHaveLength(1);
   });
 
+  it("a turn that rolls back after the calendar write books cleanly on retry (one event)", async () => {
+    const cal = new MockCalendar();
+    const { convId, leadId } = await conversation({
+      state: "QUALIFIED",
+      fields: { intent: "buy", area: "Austin", budget_usd: 500000, timeline: "0-3 months" },
+      messages: ["when can we talk?"],
+    });
+    await run(deps(new MockLlm(), cal), convId);
+    await say(convId, "first one please");
+    // Book, then the provider fails on the next call: the whole turn rolls back and is retried.
+    let calls = 0;
+    const flaky: LlmProvider = {
+      name: "flaky",
+      model: "flaky",
+      complete: async (req) => {
+        if (++calls === 1)
+          return new MockLlm({ script: [tool("book_appointment", { slot_id: "s_1" })] }).complete(req);
+        throw new RetryableError("503");
+      },
+    };
+    await expect(run(deps(flaky, cal), convId)).rejects.toBeInstanceOf(RetryableError);
+    expect(cal.eventsOn("mock:agent")).toHaveLength(1); // the orphan from the rolled-back turn
+    const r = await run(deps(new MockLlm(), cal), convId);
+    expect(r.stateAfter).toBe("BOOKED");
+    expect(r.reply).not.toMatch(/taken/);
+    expect(cal.eventsOn("mock:agent")).toHaveLength(1);
+    const appts = await m((tx) => tx.select().from(s.appointments).where(eq(s.appointments.leadId, leadId)));
+    expect(appts.map((a) => a.status)).toEqual(["confirmed"]);
+    expect(appts[0]!.providerEventId).toBe(cal.eventsOn("mock:agent")[0]!.id);
+  });
+
   it("offers alternatives when the slot was taken on the calendar after it was offered", async () => {
     const cal = new MockCalendar();
     const d = deps(new MockLlm(), cal);

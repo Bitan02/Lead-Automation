@@ -158,38 +158,34 @@ export async function runScenario(ctx: SuiteContext, sc: Scenario, index: number
       }
       if (turn.trigger === "new_lead") {
         await m((tx) =>
-          tx
-            .insert(s.messages)
-            .values({
-              organizationId: orgId,
-              conversationId: conv!.id,
-              direction: "in",
-              channel,
-              author: "system",
-              body: "New lead from Website contact form",
-              providerId: `ev-${index}-${t}-sys`,
-              status: "received",
-              createdAt: new Date(clock - 1000),
-            }),
+          tx.insert(s.messages).values({
+            organizationId: orgId,
+            conversationId: conv!.id,
+            direction: "in",
+            channel,
+            author: "system",
+            body: "New lead from Website contact form",
+            providerId: `ev-${index}-${t}-sys`,
+            status: "received",
+            createdAt: new Date(clock - 1000),
+          }),
         );
       }
       for (const [j, body] of msgs.entries()) {
         leadSaid.push(body);
         transcript.push(`Lead: ${body}`);
         await m((tx) =>
-          tx
-            .insert(s.messages)
-            .values({
-              organizationId: orgId,
-              conversationId: conv!.id,
-              direction: "in",
-              channel,
-              author: "lead",
-              body,
-              providerId: `ev-${index}-${t}-${j}`,
-              status: "received",
-              createdAt: new Date(clock - 1000 + j),
-            }),
+          tx.insert(s.messages).values({
+            organizationId: orgId,
+            conversationId: conv!.id,
+            direction: "in",
+            channel,
+            author: "lead",
+            body,
+            providerId: `ev-${index}-${t}-${j}`,
+            status: "received",
+            createdAt: new Date(clock - 1000 + j),
+          }),
         );
       }
 

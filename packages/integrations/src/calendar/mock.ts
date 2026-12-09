@@ -35,11 +35,21 @@ export class MockCalendar implements CalendarAdapter {
   async createEvent(e: CalendarEvent) {
     this.calls.push({ op: "createEvent", key: e.calendarKey });
     if (!this.events.has(e.id)) this.events.set(e.id, e);
-    return { eventId: `mock-evt-${e.id}` };
+    return { eventId: e.id };
   }
 
   async cancelEvent(_calendarKey: string, eventId: string) {
     this.calls.push({ op: "cancelEvent", key: _calendarKey });
-    this.events.delete(eventId.replace(/^mock-evt-/, ""));
+    this.events.delete(eventId);
+  }
+
+  async findEvent(calendarKey: string, eventId: string) {
+    const e = this.events.get(eventId);
+    return e && e.calendarKey === calendarKey ? { eventId } : null;
+  }
+
+  /** Test helper: events currently on a calendar. */
+  eventsOn(calendarKey: string): CalendarEvent[] {
+    return [...this.events.values()].filter((e) => e.calendarKey === calendarKey && e.title !== "busy");
   }
 }

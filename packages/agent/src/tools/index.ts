@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { and, eq, getPgError, inArray, PG, schema as s, sql } from "@repo/db";
 import { z } from "zod";
 import { computeSlots, isValidZone, type Slot } from "../slots";
@@ -330,6 +331,10 @@ async function book(ctx: ToolContext, slotId: string, mode: "book" | "reschedule
   };
 
   // 1. Claim the time in our database first. The EXCLUDE constraint rejects overlaps (savepoint).
+  const idempotencyKey = `conv:${ctx.conversation.id}:${slot.startUtc}`;
+  // Stable across retries: if this turn rolls back after the calendar write, the retry finds the
+  // event it already created instead of mistaking it for someone else's booking.
+  const eventId = createHash("sha256").update(idempotencyKey).digest("hex").slice(0, 32);
   let appointmentId: string;
   try {
     const [appt] = await ctx.tx.transaction((sp) =>
@@ -345,7 +350,7 @@ async function book(ctx: ToolContext, slotId: string, mode: "book" | "reschedule
           endsAt: end,
           leadTimezone: ctx.leadTz,
           status: "pending",
-          idempotencyKey: `conv:${ctx.conversation.id}:${slot.startUtc}`,
+          idempotencyKey,
           rescheduledFromId: existing?.id,
         })
         .returning({ id: s.appointments.id }),
@@ -359,7 +364,7 @@ async function book(ctx: ToolContext, slotId: string, mode: "book" | "reschedule
       const [again] = await ctx.tx
         .select()
         .from(s.appointments)
-        .where(eq(s.appointments.idempotencyKey, `conv:${ctx.conversation.id}:${slot.startUtc}`));
+        .where(eq(s.appointments.idempotencyKey, idempotencyKey));
       if (again && (again.status === "confirmed" || again.status === "pending"))
         return { ok: true, label: slot.label, appointment_id: again.id };
       return { ok: false, reason: "slot_taken", alternatives: await alternatives() };
@@ -367,25 +372,31 @@ async function book(ctx: ToolContext, slotId: string, mode: "book" | "reschedule
     throw e;
   }
 
-  // 2. Live re-check against the calendar (someone may have taken it outside our system).
-  const busy = await ctx.calendar.freeBusy(calendarKey, start, end);
-  if (busy.length) {
-    await ctx.tx
-      .update(s.appointments)
-      .set({ status: "cancelled", cancelReason: "conflict" })
-      .where(eq(s.appointments.id, appointmentId));
-    return { ok: false, reason: "slot_taken", alternatives: await alternatives() };
+  // 2. Live re-check against the calendar (someone may have taken it outside our system), unless
+  // the event there is our own from an earlier attempt of this same booking.
+  const ours = await ctx.calendar.findEvent(calendarKey, eventId);
+  if (!ours) {
+    const busy = await ctx.calendar.freeBusy(calendarKey, start, end);
+    if (busy.length) {
+      await ctx.tx
+        .update(s.appointments)
+        .set({ status: "cancelled", cancelReason: "conflict" })
+        .where(eq(s.appointments.id, appointmentId));
+      return { ok: false, reason: "slot_taken", alternatives: await alternatives() };
+    }
   }
 
-  // 3. Write the event (synchronous by design, D7) and confirm.
-  const ev = await ctx.calendar.createEvent({
-    id: appointmentId,
-    calendarKey,
-    start,
-    end,
-    title: `${rule.meetingType}: ${ctx.lead.name ?? ctx.lead.phone ?? ctx.lead.email ?? "lead"}`,
-    attendeeEmail: ctx.lead.email ?? undefined,
-  });
+  // 3. Write the event (synchronous by design, D7) and confirm. Creating an existing id is a no-op.
+  const ev =
+    ours ??
+    (await ctx.calendar.createEvent({
+      id: eventId,
+      calendarKey,
+      start,
+      end,
+      title: `${rule.meetingType}: ${ctx.lead.name ?? ctx.lead.phone ?? ctx.lead.email ?? "lead"}`,
+      attendeeEmail: ctx.lead.email ?? undefined,
+    }));
   await ctx.tx
     .update(s.appointments)
     .set({ status: "confirmed", providerEventId: ev.eventId })
