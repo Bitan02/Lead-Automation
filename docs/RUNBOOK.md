@@ -76,7 +76,77 @@ Rotation: add the new key (`1:old,2:new`), set the active version to 2, deploy, 
 | `/readyz` returns 503                     | Check `checks` in the body: database or Redis is unreachable.                          |
 | App sees no data at all                   | A query ran outside `withTenant()`; with RLS that returns zero rows by design.         |
 | User lands on "Choose a workspace"        | The session has no active organization (e.g. after trying a foreign org id). Pick one. |
+| Every Twilio webhook returns 401          | `PUBLIC_API_URL` differs from the URL configured in Twilio (scheme, host, path).       |
+| Inbound message stored but `ignored`      | No `channel_addresses` row for the number/address it was sent to.                      |
+| Outbound stuck in `queued`                | Worker not running, or the relay can't reach Postgres; check worker logs.              |
+
+## Messaging pipeline
+
+```
+provider/form --> /webhooks/* (verify, store webhook_events, enqueue)
+  --> ingest worker (lead, conversation, message, STOP/START/HELP)
+  --> agent queue (Phase 3)  /  staff reply API
+  --> outbox row (same transaction) --NOTIFY--> relay --> dispatch worker --> provider
+  <-- delivery status webhooks update the message
+```
+
+### Try it locally (mock providers)
+
+With `pnpm infra:up`, `pnpm db:migrate`, `pnpm db:seed` done and the api and worker running:
+
+```bash
+# A lead texts the demo number. Then text STOP from the same number to see the opt-out confirmation.
+curl -X POST http://localhost:4000/webhooks/mock/inbound -H 'content-type: application/json' \
+  -d '{"id":"try-1","channel":"sms","from":"+15125550123","to":"+15125550100","body":"Hi, still for sale?"}'
+
+# A website form lead (public source, needs consent text to be texted)
+curl -X POST http://localhost:4000/webhooks/leads/acme-realty-website-form -H 'content-type: application/json' \
+  -d '{"name":"Ana Diaz","phone":"512-555-0140","message":"3 bed?","consent_text":"I agree to receive texts"}'
+```
+
+Conversations appear at `GET /v1/conversations` (signed in); what the mock provider "sent" is in
+the `mock_messages` table. Until Phase 3 adds the agent, agent jobs wait in the `agent` queue;
+outbound messages come from staff replies and keyword confirmations.
+
+The signed Zapier source (`acme-realty-zapier`) needs `X-Signature: sha256=<hex HMAC-SHA256 of the
+raw body>`; the seed sets its secret to `acme-zapier-demo-secret` when `ENCRYPTION_KEYS` is set.
+
+### Connecting Twilio (SMS, WhatsApp)
+
+1. Set `MESSAGING_PROVIDER=twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` (api and worker).
+2. Set `PUBLIC_API_URL` to the URL Twilio can reach (a tunnel locally). Twilio signs the exact URL
+   it calls; a mismatch (http vs https, trailing slash, different host) means every webhook gets 401.
+3. On the number (or Messaging Service), set "A message comes in" to
+   `POST {PUBLIC_API_URL}/webhooks/twilio/inbound`. Status callbacks are set per message.
+4. Add the number to the tenant's `channel_addresses` (E.164). WhatsApp uses the same number unless
+   a `whatsapp` address is added.
+5. Twilio answers STOP/START/HELP on SMS itself; we still record the opt-out, and send our own
+   confirmations on WhatsApp and email.
+
+### Connecting Resend (email)
+
+1. Set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY` (worker) and `RESEND_WEBHOOK_SECRET` (api, the
+   `whsec_...` signing secret of the webhook).
+2. Add a webhook to `{PUBLIC_API_URL}/webhooks/resend` with `email.received`, `email.sent`,
+   `email.delivered`, `email.bounced`.
+3. The tenant's `email` channel address must be on a domain verified in Resend (it is the From and
+   the address leads reply to).
+
+### Dead letters and replays
+
+Jobs that fail permanently stay in BullMQ's failed set. Owners and admins:
+
+- `GET /v1/admin/dead-letters`, `POST /v1/admin/dead-letters/{queue}/{jobId}/replay` (a dispatch
+  replay revives the outbox row and message first)
+- `GET /v1/admin/webhook-events?status=failed`, `POST /v1/admin/webhook-events/{id}/replay`
+
+Replays are safe: ingest is keyed on provider message ids, dispatch on message status. Webhook
+events that never matched a tenant (unknown number) are not visible to tenants; query
+`webhook_events where organization_id is null` as the operator.
+
+Message status `unknown` means a send may or may not have gone out and reconciliation could not
+tell (ADR-0018). Check the provider console before resending manually.
 
 ## Operations added in later phases
 
-Dead-letter replay (Phase 2), webhook event log (Phase 2), budget caps (Phase 3), deployment (Phase 7).
+Budget caps (Phase 3), deployment (Phase 7).

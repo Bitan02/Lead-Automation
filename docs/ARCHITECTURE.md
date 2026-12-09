@@ -843,3 +843,26 @@ results section · seeded Acme Realty tenant.
 | Sign-in                                             | Email + password, Google, magic link                                               |
 | Billing / remote                                    | Stripe out of scope; local git, GitHub remote later                                |
 | Booking outside outbox (D7), "CANCEL" handling (R1) | Accepted                                                                           |
+
+## 12. Implementation notes (Phase 2)
+
+Choices made while building the messaging pipeline, beyond what the sections above say:
+
+- **One conversation per lead per channel** (unique index), so concurrent ingests can't fork a
+  thread. Leads are matched by phone, then email.
+- **STOP silences the lead on every channel.** Conservative for a small business; START (or YES)
+  from an opted-out lead resubscribes. Bare keywords only: "please cancel my appointment" goes to
+  the agent (R1).
+- **New form leads:** text only with consent (the form's consent text, or an earlier grant). No
+  consent but an email: start on email. Phone only, no consent: create the conversation, open a
+  handoff for staff, don't message.
+- **A staff reply takes the conversation over** (control `human`, state `HANDOFF`), so the AI never
+  talks over staff. Hand-back resumes the AI only if the lead wrote after the last outbound
+  message.
+- **Staff actions lock the conversation row** (`SELECT ... FOR UPDATE`). The agent (Phase 3) takes
+  the same row lock inside its advisory-locked transaction, so the two never interleave.
+- **Dispatch re-checks guards at send time:** opt-out (keyword confirmations excepted) and staff
+  takeover for AI messages. Blocked messages are marked `failed` with a reason code.
+- **Unknown send outcomes** are reconciled against the provider before any resend (ADR-0018).
+- **Provider-accepted counts as `sent`.** Twilio's "queued" (accepted) is stored as `sent`; the
+  status callback moves it to `delivered` or `failed`. Status only ever moves forward.

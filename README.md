@@ -24,6 +24,8 @@ apps/api       REST API, auth, webhooks (Fastify)
 apps/worker    background jobs (BullMQ)
 packages/db    schema, migrations, RLS, seed, withTenant()
 packages/auth  roles/permissions + Better Auth factory
+packages/queue  queue names, job payloads, typed producer
+packages/integrations  provider adapters (mock, Twilio, Resend), signatures, normalizers
 packages/shared env config, logger, encryption, domain constants
 packages/observability  OpenTelemetry helpers
 infra/         Docker Compose

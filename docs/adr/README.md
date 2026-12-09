@@ -19,3 +19,4 @@
 | 0015 | [Mock adapters for every provider](0015-mock-adapters-for-every-provider.md)                                                         | Accepted (implemented from Phase 2) |
 | 0016 | [Free hosting](0016-free-hosting.md)                                                                                                 | Proposed (decided in Phase 7)       |
 | 0017 | [CSRF defense by Origin header verification](0017-csrf-defense-by-origin-header-verification.md)                                     | Accepted                            |
+| 0018 | [Unknown send outcomes are reconciled, not retried blindly](0018-unknown-send-outcomes-are-reconciled-not-retried.md)                | Accepted                            |
