@@ -23,7 +23,7 @@ export const dbEnv = z.object({
 });
 
 export const redisEnv = z.object({
-  REDIS_URL: z.url().default("redis://localhost:6379"),
+  REDIS_URL: z.url().default("redis://localhost:56379"),
 });
 
 export const authEnv = z.object({

@@ -1,0 +1,50 @@
+# Local development stack on non-default ports (55432, 56379, 51025, 58025) to avoid clashing
+# with other projects. `pnpm infra:up` starts Postgres, Redis and Mailpit.
+# `docker compose -f infra/docker-compose.yml --profile observability up -d` also starts Jaeger.
+name: lead-automation
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports: ["127.0.0.1:${PG_PORT:-55432}:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ../packages/db/sql/00-roles.sql:/docker-entrypoint-initdb.d/00-roles.sql:ro
+      - ../packages/db/sql/01-database.sh:/docker-entrypoint-initdb.d/01-database.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d leads"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.4-alpine
+    # BullMQ requires noeviction: evicting queue keys would silently lose jobs.
+    command: ["redis-server", "--maxmemory-policy", "noeviction", "--appendonly", "yes"]
+    ports: ["127.0.0.1:${REDIS_PORT:-56379}:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:${SMTP_PORT:-51025}:1025" # SMTP
+      - "127.0.0.1:${MAILPIT_UI_PORT:-58025}:8025" # web UI: http://localhost:58025
+
+  jaeger:
+    image: jaegertracing/jaeger:latest
+    profiles: ["observability"]
+    ports:
+      - "127.0.0.1:16686:16686" # UI
+      - "127.0.0.1:4318:4318" # OTLP HTTP
+
+volumes:
+  pgdata:
+  redisdata:
