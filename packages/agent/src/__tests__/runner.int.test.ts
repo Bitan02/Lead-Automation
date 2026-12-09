@@ -237,6 +237,19 @@ describe("qualify and book", () => {
       tx.select().from(s.scheduledJobs).where(eq(s.scheduledJobs.appointmentId, appt!.id)),
     );
     expect(after.every((j) => j.status === "cancelled")).toBe(true);
+
+    // Changing their mind: the same time can be booked again (a new booking, not the old one).
+    await say(convId, "actually, when can we talk?");
+    await run(deps(new MockLlm(), cal), convId);
+    await say(convId, "third one");
+    const again = await run(deps(new MockLlm(), cal), convId);
+    expect(again.stateAfter).toBe("BOOKED");
+    const appts = await m((tx) => tx.select().from(s.appointments).where(eq(s.appointments.leadId, leadId)));
+    expect(appts.map((a) => [a.status, a.idempotencyKey.endsWith("#1")]).sort()).toEqual([
+      ["cancelled", false],
+      ["confirmed", true],
+    ]);
+    expect(appts[0]!.startsAt).toEqual(appts[1]!.startsAt);
   });
 
   it("offers alternatives when the slot was taken on the calendar after it was offered", async () => {

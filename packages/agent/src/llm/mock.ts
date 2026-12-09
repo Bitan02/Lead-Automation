@@ -144,6 +144,10 @@ export class MockLlm implements LlmProvider {
         return this.respond(`You're all set for ${String(r.label)}. We'll send a reminder before then.`, {
           next_state_suggestion: "BOOKED",
         });
+      if (r?.reason === "confirming")
+        return this.respond(
+          `I'm confirming ${String(r.label)} with the calendar now and will text you as soon as it's locked in.`,
+        );
       const alts = Array.isArray(r?.alternatives) ? (r.alternatives as Array<{ label: string }>) : [];
       if (alts.length) return this.respond(`That time was just taken. Would ${alts[0]!.label} work instead?`);
     }

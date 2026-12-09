@@ -21,6 +21,8 @@ let n = 0;
 /** Fake Cal.com: bookable starts (30 min) and bookings. */
 const calcom = {
   open: new Set<string>(),
+  /** Simulate a gateway timeout on create: "after" = booking made anyway, "before" = not made. */
+  failCreate: null as null | "before" | "after",
   bookings: [] as Array<{
     uid: string;
     start: string;
@@ -47,6 +49,7 @@ const calcom = {
         metadata: Record<string, string>;
         attendee: Record<string, unknown>;
       };
+      if (calcom.failCreate === "before") return new Response("gateway timeout", { status: 504 });
       if (!calcom.open.delete(b.start))
         return Response.json({ status: "error", error: { message: "slot unavailable" } }, { status: 400 });
       const uid = `bk_${calcom.bookings.length + 1}`;
@@ -57,6 +60,7 @@ const calcom = {
         metadata: b.metadata,
         attendee: b.attendee,
       });
+      if (calcom.failCreate === "after") return new Response("gateway timeout", { status: 504 });
       return ok({ id: calcom.bookings.length, uid, status: "accepted", start: b.start, end: "" });
     }
     if (url.pathname === "/v2/bookings") return ok(calcom.bookings);
@@ -354,5 +358,23 @@ describe("agent on Cal.com", () => {
     expect(r.stateAfter).not.toBe("BOOKED");
     expect(r.reply).not.toContain(first.label);
     expect(calcom.bookings).toHaveLength(1);
+  });
+
+  it("a booking timeout holds the time as pending and tells the lead it's being confirmed", async () => {
+    calcom.open.add("2026-12-18T15:00:00.000Z");
+    const { convId, leadId } = await qualifiedConversation("got anything?");
+    await run(convId);
+    await say(convId, "the first one");
+    calcom.failCreate = "after";
+    try {
+      const r = await run(convId);
+      expect(r.reply).toMatch(/confirming .* will text you/);
+      expect(r.stateAfter).not.toBe("BOOKED");
+    } finally {
+      calcom.failCreate = null;
+    }
+    const [appt] = await m((tx) => tx.select().from(s.appointments).where(eq(s.appointments.leadId, leadId)));
+    expect(appt).toMatchObject({ status: "pending", providerEventId: null });
+    expect(calcom.bookings.at(-1)!.metadata.ourEventId).toMatch(/^[0-9a-f]{32}$/); // made at Cal.com regardless
   });
 });

@@ -13,6 +13,7 @@ import { processDispatch } from "./processors/dispatch";
 import { processIngest } from "./processors/ingest";
 import { startRelay } from "./processors/relay";
 import { processScheduled, startScheduler } from "./processors/scheduler";
+import { startReconciler } from "./processors/reconcile";
 import { defaultJobOptions, jitterBackoff, QUEUES, type QueueName } from "@repo/queue";
 
 export { QUEUES, defaultJobOptions, jitterBackoff, type JobEnvelope } from "@repo/queue";
@@ -119,6 +120,7 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
   ];
   const stopRelay = await startRelay({ db, producer, logger });
   const stopScheduler = startScheduler({ db, producer, logger });
+  const stopReconciler = startReconciler({ db, calendars: agent.calendars, logger });
   for (const w of workers) {
     w.on("error", (err) => logger.error({ err }, "worker error"));
   }
@@ -133,6 +135,7 @@ export async function startWorker(env: WorkerEnv = loadWorkerEnv()) {
     // Finish in-flight jobs before exiting; BullMQ re-queues anything that doesn't finish.
     await stopRelay();
     await stopScheduler();
+    await stopReconciler();
     await Promise.allSettled(workers.map((w) => w.close()));
     await producer.close();
     await Promise.allSettled(queues.map((q) => q.close()));

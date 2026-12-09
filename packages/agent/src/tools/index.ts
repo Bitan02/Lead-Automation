@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { RetryableError, UnknownOutcomeError } from "@repo/integrations";
 import {
   and,
   cancelScheduledFor,
@@ -329,10 +330,23 @@ async function book(ctx: ToolContext, slotId: string, mode: "book" | "reschedule
   };
 
   // 1. Claim the time in our database first. The EXCLUDE constraint rejects overlaps (savepoint).
-  const idempotencyKey = `conv:${ctx.conversation.id}:${slot.startUtc}`;
+  // Earlier bookings of this same time that ended (cancelled, moved) keep their keys; a new
+  // booking of it gets the next generation, so it isn't mistaken for the old one.
+  const baseKey = `conv:${ctx.conversation.id}:${slot.startUtc}`;
+  const ended = await ctx.tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(s.appointments)
+    .where(
+      and(
+        sql`${s.appointments.idempotencyKey} = ${baseKey} or ${s.appointments.idempotencyKey} like ${`${baseKey}#%`}`,
+        inArray(s.appointments.status, ["cancelled", "rescheduled", "no_show", "completed"]),
+      ),
+    );
+  const generation = ended[0]?.n ?? 0;
+  const idempotencyKey = generation ? `${baseKey}#${generation}` : baseKey;
   // Stable across retries: if this turn rolls back after the calendar write, the retry finds the
   // event it already created instead of mistaking it for someone else's booking.
-  const eventId = createHash("sha256").update(idempotencyKey).digest("hex").slice(0, 32);
+  const eventId = bookingEventId(idempotencyKey);
   let appointmentId: string;
   try {
     const [appt] = await ctx.tx.transaction((sp) =>
@@ -389,19 +403,40 @@ async function book(ctx: ToolContext, slotId: string, mode: "book" | "reschedule
   }
 
   // 3. Write the event (synchronous by design, D7) and confirm. Creating an existing id is a no-op.
-  const ev =
-    ours ??
-    (await ctx.calendar.createEvent({
-      id: eventId,
-      calendarKey,
-      start,
-      end,
-      title: `${rule.meetingType}: ${ctx.lead.name ?? ctx.lead.phone ?? ctx.lead.email ?? "lead"}`,
-      attendeeEmail: ctx.lead.email ?? undefined,
-      attendeeName: ctx.lead.name ?? undefined,
-      attendeePhone: ctx.lead.phone ?? undefined,
-      attendeeTimeZone: ctx.leadTz,
-    }));
+  let ev = ours;
+  if (!ev) {
+    try {
+      ev = await ctx.calendar.createEvent({
+        id: eventId,
+        calendarKey,
+        start,
+        end,
+        title: `${rule.meetingType}: ${ctx.lead.name ?? ctx.lead.phone ?? ctx.lead.email ?? "lead"}`,
+        attendeeEmail: ctx.lead.email ?? undefined,
+        attendeeName: ctx.lead.name ?? undefined,
+        attendeePhone: ctx.lead.phone ?? undefined,
+        attendeeTimeZone: ctx.leadTz,
+      });
+    } catch (e) {
+      if (e instanceof UnknownOutcomeError) {
+        // The provider may or may not have made the booking. Keep the time held (pending); the
+        // reconciler checks the provider and tells the lead either way.
+        ctx.facts.push(slot.label);
+        return {
+          ok: false,
+          reason: "confirming",
+          label: slot.label,
+          note: "The calendar did not answer in time. Tell the lead you are confirming this time and will text them as soon as it is locked in. Do not say it is booked.",
+        };
+      }
+      if (e instanceof RetryableError) throw e; // whole turn retries; the pending row rolls back
+      await ctx.tx
+        .update(s.appointments)
+        .set({ status: "cancelled", cancelReason: "provider_error" })
+        .where(eq(s.appointments.id, appointmentId));
+      throw e;
+    }
+  }
   await ctx.tx
     .update(s.appointments)
     .set({ status: "confirmed", providerEventId: ev.eventId })
@@ -488,3 +523,8 @@ export const TOOLS: Record<ToolName, ToolDef<never>> = {
   reschedule_appointment: rescheduleAppointment,
   cancel_appointment: cancelAppointment,
 } as unknown as Record<ToolName, ToolDef<never>>;
+
+/** Our calendar event id for a booking: stable per idempotency key, valid as a Google event id. */
+export function bookingEventId(idempotencyKey: string): string {
+  return createHash("sha256").update(idempotencyKey).digest("hex").slice(0, 32);
+}
