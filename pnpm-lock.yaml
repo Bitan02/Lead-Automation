@@ -208,6 +208,9 @@ importers:
       '@repo/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@repo/integrations':
+        specifier: workspace:*
+        version: link:../../packages/integrations
       '@repo/observability':
         specifier: workspace:*
         version: link:../../packages/observability
@@ -226,6 +229,9 @@ importers:
       ioredis:
         specifier: ^6.1.1
         version: 6.1.1
+      libphonenumber-js:
+        specifier: ^1.13.18
+        version: 1.13.18
       pino:
         specifier: ^10.4.0
         version: 10.4.0
