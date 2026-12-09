@@ -984,3 +984,33 @@ eventTypeId?}` registers our webhook; `GET /v1/integrations` lists connections w
   status when creating a property that already exists (we check first, and accept 409).
 - **Not done:** backfilling leads that existed before HubSpot was connected; other CRMs; editing
   sequences in the UI (Phase 6; the seed creates one); WhatsApp template follow-ups.
+
+## 16. Implementation notes (Phase 6)
+
+- **Dashboard pages** (Next.js client components calling `/v1` through the same-origin rewrite):
+  Inbox (`/inbox`, `/inbox/<id>`; the staff alert link lands here), Leads (`/leads`,
+  `/leads/<id>`), Analytics (`/dashboard`), Settings (`/settings/<tab>`), Admin (`/admin`, owners
+  and admins only) and the onboarding wizard (`/onboarding`).
+- **Live inbox** (ADR-0014): `GET /v1/events` streams change notices from Postgres NOTIFY triggers.
+  The inbox shows a Live / Reconnecting indicator and re-fetches the list and the open thread.
+- **Reasoning panel:** `GET /v1/conversations/:id/runs` returns each AI turn with its trigger,
+  stage change, confidence, tools (input and result), guardrail flags, cost, latency and the reply
+  sent. With `NEXT_PUBLIC_TRACE_URL` set, runs link to the trace viewer.
+- **Onboarding:** new workspaces have `organizations.onboarded_at` null; owners and admins are sent
+  to the wizard (business, questions, booking hours and calendar, knowledge, test chat). Each step
+  saves on Continue. `POST /v1/onboarding/complete` checks the minimum (business profile, at least
+  one question, bookable hours), creates a "Website form" lead source and the default follow-up
+  sequence if missing, and sets `onboarded_at`. Agents and viewers aren't redirected.
+- **Test chat (sandbox):** one hidden lead per user (`leads.is_sandbox`). Replies use the real
+  settings and model, but are stored as delivered instead of sent, bookings go to a private mock
+  calendar, and nothing is scheduled, alerted or synced to the CRM. Sandbox leads are excluded from
+  the inbox, leads table and analytics (the admin AI-turn list shows them, marked "test").
+- **Settings API:** `GET /v1/settings`; `PUT /v1/settings/{agent,qualification,booking-rule,follow-ups}`;
+  knowledge CRUD under `/v1/settings/knowledge`. Every change is audited.
+- **Analytics:** `GET /v1/analytics?days=` computes first-reply times (median, p90, share within
+  60 s), the funnel (leads, replied, qualified, booked), handoff reasons, AI cost against the monthly
+  budget, leads and bookings per day in the business time zone, and leads by source. Charts are
+  plain CSS (no chart library) with a screen-reader table.
+- **Not done:** inviting team members from the UI (Better Auth's organization API exists; no page
+  yet), assigning handoffs to a person, notification sounds or browser notifications, editing a
+  lead's fields by hand, CSV export, and dark mode.

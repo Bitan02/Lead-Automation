@@ -269,6 +269,19 @@ type; the booking rule's working hours are not used.
 | A sync row is `dead`                  | `outbox.last_error` has HubSpot's message. After repeated temporary failures the job is in the dead-letter list and can be replayed. A permanent error (HubSpot rejected the data) isn't replayable: fix the cause; the lead syncs again at its next change. |
 | A duplicate deal, meeting or note     | A timeout during a create (HubSpot has no idempotency key). Rare; merge or delete it in HubSpot.                                                                                                                                                             |
 
+## Dashboard
+
+- **Inbox not live** ("Reconnecting…" stays): open `/v1/events` in the browser; it should hang open
+  and print `: ping` every 20 s. If the API log shows `LISTEN` errors, the database URL goes through
+  a transaction-mode pooler; use a direct or session-mode connection (ADR-0014). A proxy in front of
+  the API must not buffer `text/event-stream`.
+- **Stuck in onboarding:** the wizard's Finish lists what's missing. To skip it for a workspace
+  (support only): `update organizations set onboarded_at = now() where slug = '<slug>';`.
+- **Test chat data:** sandbox leads have `is_sandbox = true`; "Start over" deletes them. They never
+  reach phones, calendars or the CRM.
+- **Trace links:** set `NEXT_PUBLIC_TRACE_URL` (e.g. `http://localhost:16686/trace/{traceId}`) at
+  build time.
+
 ## Operations added in later phases
 
 Deployment (Phase 7).
