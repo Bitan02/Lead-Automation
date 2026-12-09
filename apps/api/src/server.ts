@@ -22,6 +22,7 @@ import { createTenantGuard } from "./plugins/tenant";
 import { healthRoutes } from "./routes/health";
 import { leadRoutes } from "./routes/leads";
 import { meRoutes } from "./routes/me";
+import { webhookRoutes, type WebhookDeps } from "./routes/webhooks";
 
 export interface ServerDeps {
   db: Database;
@@ -33,6 +34,9 @@ export interface ServerDeps {
   apiRateLimitPerMin: number;
   /** Trust X-Forwarded-* from the reverse proxy in front of us. */
   trustProxy?: boolean;
+  producer: WebhookDeps["producer"];
+  keyRing: WebhookDeps["keyRing"];
+  webhooks: Omit<WebhookDeps, "db" | "producer" | "keyRing">;
 }
 
 export async function buildServer(deps: ServerDeps) {
@@ -113,6 +117,9 @@ export async function buildServer(deps: ServerDeps) {
   await app.register(healthRoutes({ db: deps.db, redis: deps.redis }));
   await app.register(meRoutes({ db: deps.db, requireTenant }));
   await app.register(leadRoutes({ db: deps.db, requireTenant }));
+  await app.register(
+    webhookRoutes({ db: deps.db, producer: deps.producer, keyRing: deps.keyRing, ...deps.webhooks }),
+  );
 
   return app;
 }

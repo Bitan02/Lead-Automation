@@ -1,4 +1,14 @@
-import { authEnv, baseEnv, dbEnv, loadEnv, otelEnv, redisEnv } from "@repo/shared/env";
+import {
+  authEnv,
+  baseEnv,
+  cryptoEnv,
+  dbEnv,
+  loadEnv,
+  otelEnv,
+  providerEnv,
+  redisEnv,
+  webhookEnv,
+} from "@repo/shared/env";
 import { z } from "zod";
 
 export const apiEnvSchema = baseEnv
@@ -6,6 +16,9 @@ export const apiEnvSchema = baseEnv
   .extend(redisEnv.shape)
   .extend(authEnv.shape)
   .extend(otelEnv.shape)
+  .extend(cryptoEnv.shape)
+  .extend(providerEnv.shape)
+  .extend(webhookEnv.shape)
   .extend({
     API_PORT: z.coerce.number().int().default(4000),
     API_HOST: z.string().default("0.0.0.0"),

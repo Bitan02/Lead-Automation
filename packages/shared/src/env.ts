@@ -51,6 +51,22 @@ export const providerEnv = z.object({
   LLM_PROVIDER: z.enum(["mock", "openrouter", "gemini", "mistral"]).default("mock"),
   LLM_MODEL: z.string().optional(),
   LLM_API_KEY: z.string().optional(),
+  TWILIO_ACCOUNT_SID: z.string().optional(),
+  TWILIO_AUTH_TOKEN: z.string().optional(),
+  RESEND_API_KEY: z.string().optional(),
+  RESEND_WEBHOOK_SECRET: z.string().optional(),
+  /** Default sender for email when a tenant has none configured. */
+  RESEND_FROM: z.string().optional(),
+});
+
+export const webhookEnv = z.object({
+  /**
+   * The public base URL providers call (Twilio signs the exact URL it requested, so behind a
+   * proxy we must rebuild it from this, not from the Host header).
+   */
+  PUBLIC_API_URL: z.url().default("http://localhost:4000"),
+  /** Accept unsigned inbound messages at /webhooks/mock/* (simulator, e2e). Off in production unless set. */
+  MOCK_WEBHOOKS_ENABLED: bool.optional(),
 });
 
 export const otelEnv = z.object({

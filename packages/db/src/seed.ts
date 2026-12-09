@@ -10,6 +10,8 @@ import { hashPassword } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import { newId } from "@repo/shared";
+import { encryptSecret, parseKeyRing, type KeyRing } from "@repo/shared/crypto";
 import * as s from "./schema";
 
 export interface SeedOptions {
@@ -18,6 +20,8 @@ export interface SeedOptions {
   ownerEmail?: string;
   ownerPassword?: string;
   smsNumber?: string;
+  /** Signing secret for the demo webhook lead source, encrypted with this key ring. */
+  webhookSecret?: { secret: string; keyRing: KeyRing };
 }
 
 export async function seed(
@@ -155,6 +159,14 @@ export async function seed(
         await tx.insert(s.kbChunks).values({ organizationId: orgId, documentId: doc!.id, content: d.body });
       }
 
+      const webhookSourceId = newId();
+      const enc = opts.webhookSecret
+        ? encryptSecret(
+            opts.webhookSecret.keyRing,
+            opts.webhookSecret.secret,
+            `lead_source:${webhookSourceId}`,
+          )
+        : undefined;
       await tx.insert(s.leadSources).values([
         {
           organizationId: orgId,
@@ -165,8 +177,12 @@ export async function seed(
         },
         {
           organizationId: orgId,
+          id: webhookSourceId,
           kind: "webhook",
           name: "Zapier (Facebook Lead Ads)",
+          secretCiphertext: enc?.ciphertext,
+          dekCiphertext: enc?.wrappedDek,
+          keyVersion: enc?.keyVersion,
           publicKey: `${slug}-zapier`,
           preferredChannel: "sms",
         },
@@ -223,7 +239,15 @@ if (isMain) {
     process.stderr.write("DATABASE_MIGRATOR_URL is required\n");
     process.exit(1);
   }
-  seed(url, { ownerPassword: process.env.SEED_OWNER_PASSWORD || undefined })
+  const keys = process.env.ENCRYPTION_KEYS;
+  const active = Number(process.env.ENCRYPTION_ACTIVE_KEY_VERSION ?? "1");
+  seed(url, {
+    ownerPassword: process.env.SEED_OWNER_PASSWORD || undefined,
+    // Demo Zapier source secret, so the signed lead webhook can be tried locally (see RUNBOOK).
+    webhookSecret: keys
+      ? { secret: "acme-zapier-demo-secret", keyRing: parseKeyRing(keys, active) }
+      : undefined,
+  })
     .then(({ orgId }) => process.stdout.write(`seeded Acme Realty (${orgId})\n`))
     .catch((err: unknown) => {
       process.stderr.write(`seed failed: ${err instanceof Error ? err.message : String(err)}\n`);

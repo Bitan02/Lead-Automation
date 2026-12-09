@@ -6,6 +6,7 @@ import { createLogger } from "@repo/shared/logger";
 import { Redis } from "ioredis";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildServer, type App } from "../server";
+import { pipelineDeps } from "./harness";
 
 const WEB = "http://localhost:3000";
 let tdb: TestDatabase;
@@ -13,6 +14,7 @@ let redisC: StartedRedisContainer;
 let redis: Redis;
 let db: Database;
 let app: App;
+let pipeline: ReturnType<typeof pipelineDeps>;
 const sentEmails: AuthEmail[] = [];
 
 async function makeApp(authRateLimitPerMin: number) {
@@ -34,6 +36,7 @@ async function makeApp(authRateLimitPerMin: number) {
     webOrigin: WEB,
     authRateLimitPerMin,
     apiRateLimitPerMin: 1000,
+    ...pipeline,
   });
 }
 
@@ -87,11 +90,13 @@ beforeAll(async () => {
   [tdb, redisC] = await Promise.all([startTestDatabase(), new RedisContainer("redis:7.4-alpine").start()]);
   redis = new Redis(redisC.getConnectionUrl());
   db = createDatabase({ url: tdb.appUrl, systemUrl: tdb.systemUrl });
+  pipeline = pipelineDeps(redisC.getConnectionUrl());
   app = await makeApp(1000);
 }, 240_000);
 
 afterAll(async () => {
   await app?.close();
+  await pipeline?.close();
   await db?.close();
   redis?.disconnect();
   await Promise.allSettled([tdb?.stop(), redisC?.stop()]);
