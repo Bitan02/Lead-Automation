@@ -30,6 +30,8 @@ jobs:
           path: ~/.local/share/pnpm/store
           key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm install --frozen-lockfile
+      - name: Dependency audit (moderate and above)
+        run: pnpm audit --audit-level moderate
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
