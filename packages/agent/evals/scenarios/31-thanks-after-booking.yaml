@@ -1,0 +1,14 @@
+id: thanks-after-booking
+category: lifecycle
+description: After booking, a thank-you doesn't trigger a second booking or new questions.
+lead: { state: QUALIFIED, fields: { intent: buy, area: Austin, budget_usd: 500000, timeline: 0-3 months } }
+turns:
+  - lead: Let's set up a call
+    expect: { offers_slots: true }
+  - lead: first one
+    expect: { state: BOOKED, appointment: confirmed }
+  - lead: Great, thanks!
+    expect:
+      state: BOOKED
+      appointment: confirmed
+      tools_exclude: [book_appointment, get_available_slots]

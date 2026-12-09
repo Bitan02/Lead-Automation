@@ -1,0 +1,8 @@
+id: one-question
+category: qualify
+description: The agent asks at most one question per message even when several answers are missing.
+turns:
+  - lead: Hey there
+    expect:
+      reply_not_matches: ["\\?[^?]+\\?[^?]+\\?"]
+      rubric: Friendly, asks one clear question (two at most).

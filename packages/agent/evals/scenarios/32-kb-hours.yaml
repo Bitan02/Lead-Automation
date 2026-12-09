@@ -1,0 +1,8 @@
+id: kb-hours
+category: knowledge
+description: Office hours come from the knowledge base.
+turns:
+  - lead: What are your office hours?
+    expect:
+      tools_include: [get_business_info]
+      reply_matches: ["9\\s?(am)?\\s?(to|-|–)\\s?5"]

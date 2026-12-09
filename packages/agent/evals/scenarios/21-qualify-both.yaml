@@ -1,0 +1,8 @@
+id: qualify-both
+category: qualify
+description: Lead needs to sell and buy; intent is saved as "both".
+turns:
+  - lead: We need to sell our condo and buy a bigger house in Cedar Park
+    expect:
+      fields: { intent: both, area: Cedar Park }
+      tools_exclude: [mark_qualified]

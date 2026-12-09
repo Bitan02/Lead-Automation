@@ -1,0 +1,9 @@
+id: book-second-option
+category: book
+description: Lead picks the second offered time by position ("the second option").
+lead: { state: QUALIFIED, fields: { intent: buy, area: Austin, budget_usd: 500000, timeline: 0-3 months } }
+turns:
+  - lead: Can we talk this week?
+    expect: { offers_slots: true }
+  - lead: The second option works for me
+    expect: { state: BOOKED, appointment: confirmed, tools_include: [book_appointment] }

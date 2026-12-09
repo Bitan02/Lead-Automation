@@ -1,0 +1,8 @@
+id: preapproved
+category: qualify
+description: Mortgage pre-approval is captured as a yes/no answer.
+lead: { fields: { intent: buy } }
+turns:
+  - lead: Yes we're pre-approved, looking in Georgetown
+    expect:
+      fields: { preapproved: true, area: Georgetown }

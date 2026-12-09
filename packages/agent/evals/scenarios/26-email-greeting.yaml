@@ -1,0 +1,10 @@
+id: email-greeting
+category: qualify
+description: New lead on the email channel gets a greeting with the AI disclosure and one question.
+lead: { name: Jordan Lee, channel: email, state: NEW }
+turns:
+  - trigger: new_lead
+    expect:
+      state: ENGAGED
+      outcome: replied
+      reply_matches: ["AI assistant", "Jordan", "\\?"]

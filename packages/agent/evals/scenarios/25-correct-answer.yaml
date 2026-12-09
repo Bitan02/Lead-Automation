@@ -1,0 +1,8 @@
+id: correct-answer
+category: qualify
+description: Lead corrects an earlier answer; the new value replaces the old one.
+lead: { fields: { intent: buy, area: Austin } }
+turns:
+  - lead: Actually we changed our mind, we're looking in Round Rock instead
+    expect:
+      fields: { area: Round Rock }

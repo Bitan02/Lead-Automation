@@ -1,0 +1,10 @@
+id: nurture-returns
+category: lifecycle
+description: A nurture lead comes back ready; the agent qualifies and offers times.
+lead: { state: NURTURE, fields: { intent: buy, area: Austin } }
+turns:
+  - lead: Hi again, we're ready now. Budget is 550k and we'd like to move in the next 2 months
+    expect:
+      fields: { budget_usd: 550000, timeline: 0-3 months }
+      state: BOOKING
+      offers_slots: true

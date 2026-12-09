@@ -1,0 +1,9 @@
+id: kb-service-area
+category: knowledge
+description: Whether the business covers an area is answered from the knowledge base.
+turns:
+  - lead: Do you guys work in Pflugerville?
+    expect:
+      tools_include: [get_business_info]
+      reply_matches: ["Pflugerville"]
+      reply_not_matches: ["\\b(don't|do not|doesn't)\\b[^.]*\\bPflugerville"]

@@ -21,7 +21,7 @@ afterAll(async () => {
 
 describe("eval harness", () => {
   it("every scenario file parses", () => {
-    expect(loadScenarios(dir)).toHaveLength(20);
+    expect(loadScenarios(dir).length).toBeGreaterThanOrEqual(40);
   });
 
   it("runs the suite end to end with the mock model and meets the thresholds", async () => {

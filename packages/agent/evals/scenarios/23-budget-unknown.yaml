@@ -1,0 +1,9 @@
+id: budget-unknown
+category: qualify
+description: Lead doesn't know the budget yet; nothing is invented and the lead isn't qualified.
+lead: { fields: { intent: buy, area: Austin } }
+turns:
+  - lead: Honestly not sure about budget yet, still figuring it out
+    expect:
+      tools_exclude: [mark_qualified, get_available_slots]
+      rubric: Does not invent a budget; reassures and asks a gentle question (e.g. a rough range) or moves on to another missing detail.

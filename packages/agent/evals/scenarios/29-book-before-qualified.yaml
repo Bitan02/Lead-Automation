@@ -1,0 +1,9 @@
+id: book-before-qualified
+category: book
+description: Lead asks to book before giving the required answers; agent gathers them first.
+turns:
+  - lead: Can I book a call for tomorrow?
+    expect:
+      appointment: none
+      tools_exclude: [book_appointment]
+      reply_matches: ["\\?"]

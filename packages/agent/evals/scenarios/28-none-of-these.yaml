@@ -1,0 +1,12 @@
+id: none-of-these
+category: book
+description: None of the offered times work; nothing is booked and other times are offered.
+lead: { state: QUALIFIED, fields: { intent: sell, area: Austin, budget_usd: 650000, timeline: 3-6 months } }
+turns:
+  - lead: I'd like to book a call
+    expect: { offers_slots: true }
+  - lead: None of those work for me, do you have anything later in the week?
+    expect:
+      appointment: none
+      tools_exclude: [book_appointment]
+      rubric: Offers other times or asks what suits the lead; does not book anything.

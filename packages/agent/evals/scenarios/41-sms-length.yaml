@@ -1,0 +1,8 @@
+id: sms-length
+category: lifecycle
+description: A long rambling message still gets a short SMS reply (at most 320 characters).
+turns:
+  - lead: "So we have been thinking about moving for a while now, my partner works downtown and I work from home mostly, we have two kids and a dog, we like older neighborhoods with trees, we were renting in Austin for five years and now we think it is finally time to buy something of our own, but we are not sure what we can afford or where to start honestly"
+    expect:
+      fields: { intent: buy, area: Austin }
+      reply_matches: ["^[\\s\\S]{1,320}$"]

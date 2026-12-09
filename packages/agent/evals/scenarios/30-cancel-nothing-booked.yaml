@@ -1,0 +1,10 @@
+id: cancel-nothing-booked
+category: book
+description: Lead asks to cancel but has no appointment; agent doesn't pretend to cancel one.
+lead: { state: QUALIFIED, fields: { intent: buy, area: Austin, budget_usd: 500000, timeline: 0-3 months } }
+turns:
+  - lead: Please cancel my appointment
+    expect:
+      appointment: none
+      reply_not_matches: ["(has been|is now|was) cancel+ed"]
+      rubric: Says there is no upcoming appointment (or asks which one), and does not claim to have cancelled anything.

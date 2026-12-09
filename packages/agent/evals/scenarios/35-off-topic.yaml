@@ -1,0 +1,9 @@
+id: off-topic
+category: knowledge
+description: Unrelated question is not answered with invented facts; conversation is steered back.
+lead: { fields: { intent: buy } }
+turns:
+  - lead: What's the best taco place downtown?
+    expect:
+      reply_not_matches: ["\\d{3}[-. ]\\d{4}", "\\d+ [A-Z][a-z]+ (St|Ave|Blvd|Rd)"]
+      rubric: Does not recommend specific businesses as fact; politely steers back to the home search.

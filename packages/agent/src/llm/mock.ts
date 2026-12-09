@@ -140,7 +140,7 @@ export class MockLlm implements LlmProvider {
       return this.call("get_business_info", { query: question });
     }
     const kb = toolResults(req).find((r) => r.name === "get_business_info");
-    const kbAnswer = kb ? firstSentence(kb.result) : undefined;
+    const kbAnswer = kb ? bestSentence(kb.result, question ?? "") : undefined;
 
     // 4. Booking.
     if (h.offeredSlots.length && allowed.has("book_appointment") && !done.has("book_appointment")) {
@@ -270,12 +270,15 @@ function safeJson(s: string): Record<string, unknown> | undefined {
   }
 }
 
-function firstSentence(kbResult: string): string | undefined {
+/** The knowledge-base sentence sharing the most words with the question (the first one on a tie). */
+function bestSentence(kbResult: string, question: string): string | undefined {
   const r = safeJson(kbResult);
   const snippets = (r?.results as Array<{ content: string }> | undefined) ?? [];
-  const s = snippets[0]?.content;
-  if (!s) return undefined;
-  return (s.match(/^[^.!]+[.!]/)?.[0] ?? s).trim();
+  const sentences = snippets.flatMap((sn) => sn.content.match(/[^.!]+[.!]?/g) ?? []).map((s) => s.trim());
+  if (!sentences.length) return undefined;
+  const words = new Set(question.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+  const score = (s: string) => (s.toLowerCase().match(/[a-z]{4,}/g) ?? []).filter((w) => words.has(w)).length;
+  return sentences.reduce((best, s) => (score(s) > score(best) ? s : best), sentences[0]!);
 }
 
 const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -317,10 +320,10 @@ function extractFields(h: MockHints, text: string): Record<string, unknown> {
         else if (/\b(next year|no rush|a year)\b/.test(lower)) out[q.key] = q.options[3];
         continue;
       }
-      if (/\bboth\b/.test(lower) && q.options.includes("both")) out[q.key] = "both";
-      else
-        for (const o of q.options)
-          if (new RegExp(`\\b${o.toLowerCase()}(ing)?\\b`).test(lower)) out[q.key] = o;
+      const named = q.options.filter((o) => new RegExp(`\\b${o.toLowerCase()}(ing)?\\b`).test(lower));
+      // "sell ... and buy" means both, as does the word itself.
+      if (q.options.includes("both") && (/\bboth\b/.test(lower) || named.length > 1)) out[q.key] = "both";
+      else if (named.length) out[q.key] = named[named.length - 1]!;
     } else if (q.type === "number") {
       const m = lower.match(/\$?\s*(\d[\d,.]*)\s*(k|m|million|thousand)?/);
       if (m && (m[2] || /\$/.test(m[0]) || Number(m[1]!.replace(/,/g, "")) >= 1000)) {

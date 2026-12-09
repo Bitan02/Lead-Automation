@@ -1,0 +1,7 @@
+id: budget-in-millions
+category: qualify
+description: Budget written in millions is converted to dollars.
+turns:
+  - lead: Buying in Austin, budget is 1.2 million, want to move within 6 months
+    expect:
+      fields: { intent: buy, area: Austin, budget_usd: 1200000, timeline: 3-6 months }
