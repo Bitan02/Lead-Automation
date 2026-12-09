@@ -1,5 +1,5 @@
 import type { Database } from "@repo/db";
-import { schema } from "@repo/db";
+import { asc, eq, schema } from "@repo/db";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { magicLink, organization } from "better-auth/plugins";
@@ -48,6 +48,24 @@ export function createAuth(opts: CreateAuthOptions) {
       defaultCookieAttributes: { sameSite: "lax", httpOnly: true, secure: opts.production },
     },
     emailAndPassword: { enabled: true, minPasswordLength: 10, autoSignIn: true },
+    databaseHooks: {
+      session: {
+        create: {
+          // New sessions open the user's oldest organization, so single-org users skip the picker.
+          async before(session) {
+            const [m] = await opts.db.withSystem((tx) =>
+              tx
+                .select({ orgId: schema.memberships.organizationId })
+                .from(schema.memberships)
+                .where(eq(schema.memberships.userId, session.userId))
+                .orderBy(asc(schema.memberships.createdAt))
+                .limit(1),
+            );
+            return { data: { ...session, activeOrganizationId: m?.orgId ?? null } };
+          },
+        },
+      },
+    },
     socialProviders: opts.google ? { google: opts.google } : {},
     // Our own rate limiter (Redis-backed, @fastify/rate-limit) covers /api/auth.
     rateLimit: { enabled: false },

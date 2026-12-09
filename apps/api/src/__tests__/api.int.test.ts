@@ -120,6 +120,15 @@ describe("auth, organizations and tenant scoping", () => {
     );
   });
 
+  it("a new sign-in opens the user's organization without picking one", async () => {
+    const c = new Client(app);
+    const res = await c.req("POST", "/api/auth/sign-in/email", { email: A.email, password: "correct-horse-battery" });
+    expect(res.status).toBe(200);
+    const me = await c.req("GET", "/v1/me");
+    expect(me.status).toBe(200);
+    expect(me.json().organization.id).toBe(A.orgId);
+  });
+
   it("rejects unauthenticated requests", async () => {
     const res = await app.inject({ url: "/v1/me" });
     expect(res.statusCode).toBe(401);
