@@ -51,6 +51,15 @@ export async function createFullTenant(migratorUrl: string, slug: string, smsNum
       providerId: `SM-${slug}`,
       status: "received",
     });
+    await db.insert(s.mockMessages).values({
+      organizationId: orgId,
+      providerId: `MOCK-${slug}`,
+      idempotencyKey: `idem-${slug}`,
+      channel: "sms",
+      to: smsNumber.replace(/00$/, "77"),
+      from: smsNumber,
+      body: `hi from ${slug}`,
+    });
     await db.insert(s.toolCalls).values({
       organizationId: orgId,
       agentRunId: run!.id,

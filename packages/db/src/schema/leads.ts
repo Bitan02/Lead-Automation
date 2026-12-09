@@ -77,7 +77,8 @@ export const conversations = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [
-    index("conversations_org_lead_idx").on(t.organizationId, t.leadId),
+    // One thread per lead per channel: concurrent ingests can't fork a conversation.
+    uniqueIndex("conversations_lead_channel_uq").on(t.leadId, t.channel),
     index("conversations_org_updated_idx").on(t.organizationId, t.updatedAt),
     ...tenantPolicies(t.organizationId, "conversations"),
   ],
@@ -96,6 +97,8 @@ export const messages = pgTable(
     author: text("author", { enum: ["lead", "ai", "human", "system"] }).notNull(),
     authorUserId: uuid("author_user_id").references(() => users.id, { onDelete: "set null" }),
     body: text("body").notNull(),
+    /** Email only. */
+    subject: text("subject"),
     providerId: text("provider_id"),
     status: text("status", { enum: MESSAGE_STATUSES }).notNull(),
     errorCode: text("error_code"),

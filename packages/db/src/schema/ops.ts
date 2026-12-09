@@ -125,3 +125,28 @@ export const usageLedger = pgTable(
     ...tenantPolicies(t.organizationId, "usage_ledger"),
   ],
 );
+
+/**
+ * What the mock messaging provider "sent" (dev, e2e and the simulator). Lets tests and the
+ * simulator UI see outbound messages without a real provider, and backs mock reconciliation.
+ */
+export const mockMessages = pgTable(
+  "mock_messages",
+  {
+    id: pk(),
+    organizationId: orgFk(),
+    providerId: text("provider_id").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    channel: text("channel", { enum: ["sms", "whatsapp", "email"] }).notNull(),
+    to: text("to_address").notNull(),
+    from: text("from_address").notNull(),
+    subject: text("subject"),
+    body: text("body").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("mock_messages_org_created_idx").on(t.organizationId, t.createdAt),
+    index("mock_messages_idempotency_idx").on(t.organizationId, t.idempotencyKey),
+    ...tenantPolicies(t.organizationId, "mock_messages"),
+  ],
+);
