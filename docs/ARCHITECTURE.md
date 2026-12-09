@@ -1041,7 +1041,9 @@ eventTypeId?}` registers our webhook; `GET /v1/integrations` lists connections w
 - **Deployment** (ADR-0016): Vercel for web. One container from `Dockerfile` runs
   `apps/server` (API + worker in one process, optional migrate and demo seed at boot), with Redis
   and Postgres 18 on Northflank. `packages/db/sql/production-roles.sql` sets up roles with a
-  non-superuser admin (tested on a fresh Postgres 18). The SSE client now reconnects by itself after
+  non-superuser admin (tested on a fresh Postgres 18). The image (445 MB) was built and run locally
+  in production mode against the dev Postgres and Redis: it migrated at boot, passed its health
+  check and the 5 end-to-end tests, and shut down cleanly on SIGTERM. The SSE client now reconnects by itself after
   error responses, which a browser's EventSource never does, and re-fetches after every reconnect.
 - **Load test** (k6 in Docker, `tools/load`): 100 leads text at the same instant, on one laptop with
   local Docker Postgres and Redis.
@@ -1059,8 +1061,6 @@ eventTypeId?}` registers our webhook; `GET /v1/integrations` lists connections w
   real one. Real model latency is unmeasured until a key exists.
 
 - **Not done:**
-  - The Docker image has not been built on this machine (that needs the `node:24-alpine` image);
-    CI builds it.
   - Nothing has been deployed to Vercel or Northflank (that needs your accounts).
   - Northflank's Postgres version offering is unverified.
   - The CSP still allows inline scripts.

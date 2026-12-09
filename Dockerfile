@@ -13,7 +13,9 @@ COPY . .
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile
 RUN pnpm turbo run build --filter=@repo/server
 # A self-contained copy with only production dependencies (workspace packages are bundled by tsup).
-RUN pnpm --filter=@repo/server deploy --prod --legacy /out \
+# Without the peer flags, optional peers of better-auth (Next.js, React, Playwright...) get installed.
+RUN pnpm --filter=@repo/server --config.auto-install-peers=false --config.dedupe-peer-dependents=false \
+      deploy --prod --legacy /out \
  && cp -r apps/server/dist /out/dist \
  && cp -r packages/db/drizzle /out/drizzle
 
