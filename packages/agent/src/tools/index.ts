@@ -1,0 +1,472 @@
+import { and, eq, getPgError, inArray, PG, schema as s, sql } from "@repo/db";
+import { z } from "zod";
+import { computeSlots, isValidZone, type Slot } from "../slots";
+import { nextState, type ToolName } from "../state-machine";
+import type { Question, ToolContext, ToolResult } from "./context";
+
+export * from "./context";
+
+export interface ToolDef<I = unknown> {
+  name: ToolName;
+  description: string;
+  input: z.ZodType<I>;
+  run(ctx: ToolContext, input: I): Promise<ToolResult>;
+}
+
+const err = (error: string, extra: ToolResult = {}): ToolResult => ({ error, ...extra });
+const OFFER_TTL_MS = 30 * 60_000;
+
+// ---------------------------------------------------------------------------------------------
+
+function coerce(q: Question, v: unknown): { ok: true; value: unknown } | { ok: false; error: string } {
+  if (v === null || v === undefined || v === "") return { ok: false, error: "empty value" };
+  switch (q.type) {
+    case "number": {
+      if (typeof v === "number" && Number.isFinite(v)) return { ok: true, value: v };
+      const m = String(v)
+        .toLowerCase()
+        .replace(/[$,\s]/g, "")
+        .match(/^(\d+(?:\.\d+)?)(k|m)?$/);
+      if (!m) return { ok: false, error: `expected a number, got ${JSON.stringify(v)}` };
+      const n = Number(m[1]) * (m[2] === "k" ? 1e3 : m[2] === "m" ? 1e6 : 1);
+      return { ok: true, value: n };
+    }
+    case "boolean":
+      if (typeof v === "boolean") return { ok: true, value: v };
+      if (/^(yes|true|y)$/i.test(String(v))) return { ok: true, value: true };
+      if (/^(no|false|n)$/i.test(String(v))) return { ok: true, value: false };
+      return { ok: false, error: "expected yes/no" };
+    case "enum": {
+      const hit = q.options?.find((o) => o.toLowerCase() === String(v).toLowerCase());
+      return hit
+        ? { ok: true, value: hit }
+        : { ok: false, error: `must be one of: ${q.options?.join(", ")}` };
+    }
+    default:
+      return { ok: true, value: String(v).slice(0, 500) };
+  }
+}
+
+function disqualified(questions: Question[], fields: Record<string, unknown>): string | null {
+  for (const q of questions) {
+    const rule = q.disqualifyIf;
+    const v = fields[q.key];
+    if (!rule || v === undefined) continue;
+    const hit =
+      (rule.op === "eq" && v === rule.value) ||
+      (rule.op === "neq" && v !== rule.value) ||
+      (rule.op === "lt" && typeof v === "number" && v < Number(rule.value)) ||
+      (rule.op === "gt" && typeof v === "number" && v > Number(rule.value)) ||
+      (rule.op === "in" && Array.isArray(rule.value) && rule.value.includes(v));
+    if (hit) return `${q.key} ${rule.op} ${JSON.stringify(rule.value)}`;
+  }
+  return null;
+}
+
+const updateLeadFields: ToolDef<{ fields: Record<string, string | number | boolean> }> = {
+  name: "update_lead_fields",
+  description:
+    "Save facts the lead stated about themselves. Keys must be qualification question keys, or name, email, timezone (IANA). Only record what the lead actually said.",
+  input: z.object({ fields: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])) }),
+  async run(ctx, { fields }) {
+    const saved: Record<string, unknown> = {};
+    const rejected: Record<string, string> = {};
+    const leadPatch: Partial<typeof s.leads.$inferInsert> = {};
+    for (const [k, v] of Object.entries(fields)) {
+      if (k === "name") {
+        if (!ctx.lead.name) leadPatch.name = String(v).slice(0, 200);
+        saved[k] = v;
+      } else if (k === "email") {
+        const e = String(v).trim().toLowerCase();
+        if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && !ctx.lead.email) leadPatch.email = e;
+        else rejected[k] = "invalid or already set";
+      } else if (k === "timezone") {
+        if (isValidZone(String(v))) {
+          leadPatch.timezone = String(v);
+          leadPatch.tzConfidence = "confirmed";
+          ctx.leadTz = String(v);
+          saved[k] = v;
+        } else rejected[k] = "not an IANA time zone";
+      } else {
+        const q = ctx.questions.find((x) => x.key === k);
+        if (!q) {
+          rejected[k] = "unknown field";
+          continue;
+        }
+        const c = coerce(q, v);
+        if (c.ok) saved[k] = c.value;
+        else rejected[k] = c.error;
+      }
+    }
+    const fieldsOnly = Object.fromEntries(
+      Object.entries(saved).filter(([k]) => k !== "name" && k !== "timezone"),
+    );
+    const merged = { ...ctx.lead.fields, ...fieldsOnly };
+    const [lead] = await ctx.tx
+      .update(s.leads)
+      .set({ ...leadPatch, fields: merged })
+      .where(eq(s.leads.id, ctx.lead.id))
+      .returning();
+    ctx.lead = lead!;
+    const missing = ctx.questions
+      .filter((q) => q.required && ctx.lead.fields[q.key] === undefined)
+      .map((q) => q.key);
+    return { saved, rejected, still_missing: missing };
+  },
+};
+
+const getBusinessInfo: ToolDef<{ query: string }> = {
+  name: "get_business_info",
+  description:
+    "Search the business's knowledge base (services, fees, hours, location, policies). Use before stating any business fact.",
+  input: z.object({ query: z.string().min(1).max(300) }),
+  async run(ctx, { query }) {
+    const rows = await ctx.tx
+      .select({ title: s.kbDocuments.title, content: s.kbChunks.content })
+      .from(s.kbChunks)
+      .innerJoin(s.kbDocuments, eq(s.kbDocuments.id, s.kbChunks.documentId))
+      .where(sql`${s.kbChunks.tsv} @@ websearch_to_tsquery('english', ${query})`)
+      .orderBy(sql`ts_rank(${s.kbChunks.tsv}, websearch_to_tsquery('english', ${query})) desc`)
+      .limit(4);
+    let results = rows;
+    if (results.length === 0) {
+      // websearch is AND-ish; retry with OR over the words so "what are your fees?" still hits.
+      const words = query.toLowerCase().match(/[a-z]{3,}/g) ?? [];
+      if (words.length) {
+        results = await ctx.tx
+          .select({ title: s.kbDocuments.title, content: s.kbChunks.content })
+          .from(s.kbChunks)
+          .innerJoin(s.kbDocuments, eq(s.kbDocuments.id, s.kbChunks.documentId))
+          .where(sql`${s.kbChunks.tsv} @@ to_tsquery('english', ${words.join(" | ")})`)
+          .orderBy(sql`ts_rank(${s.kbChunks.tsv}, to_tsquery('english', ${words.join(" | ")})) desc`)
+          .limit(4);
+      }
+    }
+    for (const r of results) ctx.facts.push(r.content);
+    if (results.length === 0)
+      return { results: [], note: "Nothing found. Do not guess; offer to have the team follow up." };
+    return { results };
+  },
+};
+
+const markQualified: ToolDef<Record<string, never>> = {
+  name: "mark_qualified",
+  description:
+    "Mark the lead qualified once every required question is answered and no disqualifying answer was given.",
+  input: z.object({}).loose() as unknown as z.ZodType<Record<string, never>>,
+  async run(ctx) {
+    const missing = ctx.questions
+      .filter((q) => q.required && ctx.lead.fields[q.key] === undefined)
+      .map((q) => q.key);
+    if (missing.length) return err(`missing required fields: ${missing.join(", ")}`);
+    const dq = disqualified(ctx.questions, ctx.lead.fields);
+    if (dq) return err(`a disqualifying answer was given (${dq}); call mark_disqualified instead`);
+    if (!nextState(ctx.state, "qualified")) return err(`cannot qualify from ${ctx.state}`);
+    ctx.causes.push("qualified");
+    ctx.state = nextState(ctx.state, "qualified")!;
+    return { ok: true, state: ctx.state };
+  },
+};
+
+const markDisqualified: ToolDef<{ reason: string }> = {
+  name: "mark_disqualified",
+  description:
+    "Mark the lead disqualified. Only allowed when an answer matches one of the business's disqualifying rules.",
+  input: z.object({ reason: z.string().min(1).max(300) }),
+  async run(ctx) {
+    const dq = disqualified(ctx.questions, ctx.lead.fields);
+    if (!dq) return err("no disqualifying rule matches the lead's answers; keep qualifying or hand off");
+    if (!nextState(ctx.state, "disqualified")) return err(`cannot disqualify from ${ctx.state}`);
+    ctx.causes.push("disqualified");
+    ctx.state = nextState(ctx.state, "disqualified")!;
+    return { ok: true, rule: dq };
+  },
+};
+
+const requestHumanHandoff: ToolDef<{
+  reason: "requested_human" | "anger" | "legal" | "medical" | "unanswerable";
+  detail?: string;
+}> = {
+  name: "request_human_handoff",
+  description:
+    "Hand the conversation to a person: the lead asked for one, is upset, raises legal or medical matters, or asks something you cannot answer from the knowledge base.",
+  input: z.object({
+    reason: z.enum(["requested_human", "anger", "legal", "medical", "unanswerable"]),
+    detail: z.string().max(500).optional(),
+  }),
+  async run(ctx, input) {
+    ctx.handoff = { reason: input.reason, detail: input.detail };
+    return {
+      ok: true,
+      note: "A team member will take over after your reply. Tell the lead someone will follow up shortly.",
+    };
+  },
+};
+
+// ---------------------------------------------------------------------------------------------
+// Calendar
+
+async function activeRule(ctx: ToolContext) {
+  const [rule] = await ctx.tx
+    .select()
+    .from(s.bookingRules)
+    .where(eq(s.bookingRules.active, true))
+    .orderBy(s.bookingRules.createdAt)
+    .limit(1);
+  return rule;
+}
+
+async function calendarKeyFor(ctx: ToolContext, rule: { calendarIntegrationId: string | null }) {
+  if (rule.calendarIntegrationId) {
+    const [i] = await ctx.tx
+      .select({ config: s.integrations.config })
+      .from(s.integrations)
+      .where(eq(s.integrations.id, rule.calendarIntegrationId));
+    const id = i?.config.calendarId;
+    if (typeof id === "string") return id;
+  }
+  const [i] = await ctx.tx
+    .select({ config: s.integrations.config })
+    .from(s.integrations)
+    .where(eq(s.integrations.kind, "calendar"))
+    .limit(1);
+  return typeof i?.config.calendarId === "string" ? i.config.calendarId : `org:${ctx.orgId}`;
+}
+
+async function findSlots(
+  ctx: ToolContext,
+  window: { from?: Date; to?: Date } = {},
+): Promise<{ slots: Slot[]; calendarKey: string } | { error: string }> {
+  const rule = await activeRule(ctx);
+  if (!rule) return { error: "no booking rule configured" };
+  const calendarKey = await calendarKeyFor(ctx, rule);
+  const horizonEnd = new Date(ctx.now.getTime() + (rule.maxDaysAhead + 1) * 86_400_000);
+  const external = await ctx.calendar.freeBusy(calendarKey, ctx.now, horizonEnd);
+  const ours = await ctx.tx
+    .select({ start: s.appointments.startsAt, end: s.appointments.endsAt })
+    .from(s.appointments)
+    .where(
+      and(
+        eq(s.appointments.calendarKey, calendarKey),
+        inArray(s.appointments.status, ["pending", "confirmed"]),
+      ),
+    );
+  const slots = computeSlots({
+    rule: { ...rule, workingHours: rule.workingHours },
+    businessTz: ctx.businessTz,
+    leadTz: ctx.leadTz,
+    busy: [...external, ...ours],
+    now: ctx.now,
+    from: window.from,
+    to: window.to,
+  });
+  return { slots, calendarKey };
+}
+
+async function offer(ctx: ToolContext, slots: Slot[]) {
+  const expires = new Date(ctx.now.getTime() + OFFER_TTL_MS);
+  await ctx.tx
+    .update(s.conversations)
+    .set({ offeredSlots: slots, offeredSlotsExpireAt: expires })
+    .where(eq(s.conversations.id, ctx.conversation.id));
+  ctx.conversation = { ...ctx.conversation, offeredSlots: slots, offeredSlotsExpireAt: expires };
+  for (const sl of slots) ctx.facts.push(sl.label);
+  const cause = ctx.state === "BOOKED" ? "reschedule" : "slots_offered";
+  const to = nextState(ctx.state, cause);
+  if (to) {
+    ctx.causes.push(cause);
+    ctx.state = to;
+  }
+}
+
+const getAvailableSlots: ToolDef<{ from_date?: string; to_date?: string }> = {
+  name: "get_available_slots",
+  description:
+    "Find open appointment times. Returns up to 3 slots with ids and labels in the lead's time zone. Offer ONLY these labels.",
+  input: z.object({
+    from_date: z.iso.date().optional().describe("YYYY-MM-DD, earliest day the lead wants"),
+    to_date: z.iso.date().optional().describe("YYYY-MM-DD, latest day the lead wants"),
+  }),
+  async run(ctx, input) {
+    const r = await findSlots(ctx, {
+      from: input.from_date ? new Date(`${input.from_date}T00:00:00Z`) : undefined,
+      to: input.to_date
+        ? new Date(new Date(`${input.to_date}T00:00:00Z`).getTime() + 2 * 86_400_000)
+        : undefined,
+    });
+    if ("error" in r) return err(r.error);
+    await offer(ctx, r.slots);
+    return { slots: r.slots.map((x) => ({ id: x.id, label: x.label })), lead_time_zone: ctx.leadTz };
+  },
+};
+
+async function book(ctx: ToolContext, slotId: string, mode: "book" | "reschedule"): Promise<ToolResult> {
+  const offered = ctx.conversation.offeredSlots ?? [];
+  const slot = offered.find((o) => o.id === slotId);
+  if (!slot) return err(`slot ${slotId} was not offered; call get_available_slots and offer those`);
+  if (!ctx.conversation.offeredSlotsExpireAt || ctx.conversation.offeredSlotsExpireAt < ctx.now) {
+    return err("the offered slots expired; call get_available_slots again");
+  }
+  const rule = await activeRule(ctx);
+  if (!rule) return err("no booking rule configured");
+  const calendarKey = await calendarKeyFor(ctx, rule);
+  const start = new Date(slot.startUtc);
+  const end = new Date(slot.endUtc);
+
+  const [existing] = await ctx.tx
+    .select()
+    .from(s.appointments)
+    .where(
+      and(eq(s.appointments.leadId, ctx.lead.id), inArray(s.appointments.status, ["pending", "confirmed"])),
+    )
+    .orderBy(sql`${s.appointments.startsAt} desc`)
+    .limit(1);
+  if (existing && existing.startsAt.getTime() === start.getTime()) {
+    return { ok: true, label: slot.label, appointment_id: existing.id, note: "already booked" };
+  }
+  if (existing && mode === "book" && ctx.state !== "BOOKING")
+    return err("the lead already has an appointment; use reschedule_appointment");
+
+  const alternatives = async () => {
+    const r = await findSlots(ctx);
+    if ("error" in r) return [];
+    await offer(ctx, r.slots);
+    return r.slots.map((x) => ({ id: x.id, label: x.label }));
+  };
+
+  // 1. Claim the time in our database first. The EXCLUDE constraint rejects overlaps (savepoint).
+  let appointmentId: string;
+  try {
+    const [appt] = await ctx.tx.transaction((sp) =>
+      sp
+        .insert(s.appointments)
+        .values({
+          organizationId: ctx.orgId,
+          leadId: ctx.lead.id,
+          conversationId: ctx.conversation.id,
+          bookingRuleId: rule.id,
+          calendarKey,
+          startsAt: start,
+          endsAt: end,
+          leadTimezone: ctx.leadTz,
+          status: "pending",
+          idempotencyKey: `conv:${ctx.conversation.id}:${slot.startUtc}`,
+          rescheduledFromId: existing?.id,
+        })
+        .returning({ id: s.appointments.id }),
+    );
+    appointmentId = appt!.id;
+  } catch (e) {
+    const pg = getPgError(e);
+    if (pg?.code === PG.EXCLUSION_VIOLATION)
+      return { ok: false, reason: "slot_taken", alternatives: await alternatives() };
+    if (pg?.code === PG.UNIQUE_VIOLATION) {
+      const [again] = await ctx.tx
+        .select()
+        .from(s.appointments)
+        .where(eq(s.appointments.idempotencyKey, `conv:${ctx.conversation.id}:${slot.startUtc}`));
+      if (again && (again.status === "confirmed" || again.status === "pending"))
+        return { ok: true, label: slot.label, appointment_id: again.id };
+      return { ok: false, reason: "slot_taken", alternatives: await alternatives() };
+    }
+    throw e;
+  }
+
+  // 2. Live re-check against the calendar (someone may have taken it outside our system).
+  const busy = await ctx.calendar.freeBusy(calendarKey, start, end);
+  if (busy.length) {
+    await ctx.tx
+      .update(s.appointments)
+      .set({ status: "cancelled", cancelReason: "conflict" })
+      .where(eq(s.appointments.id, appointmentId));
+    return { ok: false, reason: "slot_taken", alternatives: await alternatives() };
+  }
+
+  // 3. Write the event (synchronous by design, D7) and confirm.
+  const ev = await ctx.calendar.createEvent({
+    id: appointmentId,
+    calendarKey,
+    start,
+    end,
+    title: `${rule.meetingType}: ${ctx.lead.name ?? ctx.lead.phone ?? ctx.lead.email ?? "lead"}`,
+    attendeeEmail: ctx.lead.email ?? undefined,
+  });
+  await ctx.tx
+    .update(s.appointments)
+    .set({ status: "confirmed", providerEventId: ev.eventId })
+    .where(eq(s.appointments.id, appointmentId));
+  if (existing) {
+    await ctx.tx
+      .update(s.appointments)
+      .set({ status: "rescheduled" })
+      .where(eq(s.appointments.id, existing.id));
+    if (existing.providerEventId)
+      await ctx.calendar.cancelEvent(existing.calendarKey, existing.providerEventId);
+  }
+  await ctx.tx
+    .update(s.conversations)
+    .set({ offeredSlots: [], offeredSlotsExpireAt: null })
+    .where(eq(s.conversations.id, ctx.conversation.id));
+  ctx.conversation = { ...ctx.conversation, offeredSlots: [], offeredSlotsExpireAt: null };
+  ctx.facts.push(slot.label);
+  const to = nextState(ctx.state, "booked");
+  if (to) {
+    ctx.causes.push("booked");
+    ctx.state = to;
+  }
+  return { ok: true, label: slot.label, appointment_id: appointmentId };
+}
+
+const bookAppointment: ToolDef<{ slot_id: string }> = {
+  name: "book_appointment",
+  description:
+    "Book one of the slots returned by get_available_slots, by its id, once the lead has picked it.",
+  input: z.object({ slot_id: z.string().min(1).max(20) }),
+  run: (ctx, { slot_id }) => book(ctx, slot_id, "book"),
+};
+
+const rescheduleAppointment: ToolDef<{ slot_id: string }> = {
+  name: "reschedule_appointment",
+  description: "Move the lead's existing appointment to one of the slots returned by get_available_slots.",
+  input: z.object({ slot_id: z.string().min(1).max(20) }),
+  run: (ctx, { slot_id }) => book(ctx, slot_id, "reschedule"),
+};
+
+const cancelAppointment: ToolDef<{ reason?: string }> = {
+  name: "cancel_appointment",
+  description: "Cancel the lead's upcoming appointment when they ask to.",
+  input: z.object({ reason: z.string().max(300).optional() }),
+  async run(ctx, { reason }) {
+    const [appt] = await ctx.tx
+      .select()
+      .from(s.appointments)
+      .where(
+        and(eq(s.appointments.leadId, ctx.lead.id), inArray(s.appointments.status, ["pending", "confirmed"])),
+      )
+      .limit(1);
+    if (!appt) return err("the lead has no upcoming appointment");
+    await ctx.tx
+      .update(s.appointments)
+      .set({ status: "cancelled", cancelReason: reason ?? "lead request" })
+      .where(eq(s.appointments.id, appt.id));
+    if (appt.providerEventId) await ctx.calendar.cancelEvent(appt.calendarKey, appt.providerEventId);
+    const to = nextState(ctx.state, "cancelled");
+    if (to) {
+      ctx.causes.push("cancelled");
+      ctx.state = to;
+    }
+    return { ok: true };
+  },
+};
+
+export const TOOLS: Record<ToolName, ToolDef<never>> = {
+  update_lead_fields: updateLeadFields,
+  get_business_info: getBusinessInfo,
+  mark_qualified: markQualified,
+  mark_disqualified: markDisqualified,
+  request_human_handoff: requestHumanHandoff,
+  get_available_slots: getAvailableSlots,
+  book_appointment: bookAppointment,
+  reschedule_appointment: rescheduleAppointment,
+  cancel_appointment: cancelAppointment,
+} as unknown as Record<ToolName, ToolDef<never>>;
