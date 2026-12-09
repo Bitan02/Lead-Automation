@@ -910,3 +910,45 @@ Choices made while building the messaging pipeline, beyond what the sections abo
 - **Known gaps:** rebooking the exact same slot after cancelling it collides with the old row's
   idempotency key and is reported as taken; the pending-appointment reconciler, reminders and
   follow-ups are Phase 4–5 work; the Gemini adapter has not yet run against the live API.
+  (Phase 4 closed the first two; see §14.)
+
+## 14. Implementation notes (Phase 4)
+
+- **Slot engine:** property-tested with fast-check (400 runs across 11 zones, including Southern
+  Hemisphere, half-hour and no-DST zones). Every offered slot is inside working hours as local
+  wall-clock time, outside busy time and buffers, within notice and horizon, and labelled in the
+  lead's zone. The test also asserts that more than half the runs offer slots and that many cross
+  a DST change, so it can't pass vacuously.
+- **Calendars** (ADR-0020): Google (freeBusy + events with our own id) and Cal.com (its own slots
+  and bookings). Both are resolved per tenant from `integrations`; the mock stays for local use and
+  tests. Calendar keys are `<provider>:<integrationId>:<calendarId|eventTypeId>`, so the no-overlap
+  constraint is per connected calendar.
+- **Connecting:** `GET /v1/integrations/google/connect` → Google consent → `/callback` (through
+  the web origin, signed state + cookie nonce); `POST /v1/integrations/calcom {apiKey,
+eventTypeId?}` registers our webhook; `GET /v1/integrations` lists connections without secrets;
+  `DELETE /v1/integrations/:id` revokes or unregisters. One calendar connection per tenant;
+  connecting another replaces it and releases the old credentials.
+- **Errors inside tools:** a transient provider error (rate limit, 5xx) retries the whole agent
+  turn, which is safe because the turn is one transaction. On the last attempt the model is told
+  instead. A revoked Google token sets the integration to `error`, and the agent hands off.
+- **Booking outcomes:** confirmed, refused (`provider_error`, the time is released), or unknown
+  (held `pending`, the reconciler settles it within 2–15 minutes and texts the lead). Rebooking a
+  time cancelled earlier gets the next idempotency generation (`#n`).
+- **Reminders:** 24 h and 1 h before, as `scheduled_jobs` rows written in the booking transaction
+  (skipped when less than 10 minutes away). The scheduler sweeps every 15 s with `SKIP LOCKED` and
+  re-enqueues rows stuck in `enqueued` for 10 minutes. A reminder is sent only for a confirmed
+  appointment and a lead who hasn't opted out. During quiet hours it moves to the end of quiet
+  hours if that is still before the appointment, otherwise it is dropped. Cancelling or
+  rescheduling cancels pending reminders.
+- **Quiet-hours release:** the scheduler now fires `quiet_hours_release` rows (written in Phase 3),
+  re-running the agent when quiet hours end.
+- **Cal.com webhooks:** `/webhooks/calcom/:integrationId`, HMAC-SHA256 of the raw body in
+  `X-Cal-Signature-256` (hex or base64; the docs don't say which), stored once per trigger and uid,
+  applied by the ingest worker.
+- **Not verified against the live services:** everything above is tested against fakes built from
+  the provider docs (checked 2026-12-09). Still to check with real accounts: Google's refresh-token
+  lifetime for apps in "Testing" (documented as 7 days), whether Google accepts re-creating a
+  deleted event's id (we avoid it with generations), Cal.com's signature encoding, and whether
+  Cal.com echoes booking `metadata` in list results as documented.
+- **Not done:** Microsoft 365 calendars; UI for connecting calendars (Phase 6 settings screens;
+  the API is ready); follow-up sequences (Phase 5).

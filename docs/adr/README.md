@@ -21,3 +21,4 @@
 | 0017 | [CSRF defense by Origin header verification](0017-csrf-defense-by-origin-header-verification.md)                                     | Accepted                            |
 | 0018 | [Unknown send outcomes are reconciled, not retried blindly](0018-unknown-send-outcomes-are-reconciled-not-retried.md)                | Accepted                            |
 | 0019 | [One database transaction per agent turn](0019-one-database-transaction-per-agent-turn.md)                                           | Accepted (implemented in Phase 3)   |
+| 0020 | [Calendar providers, and pending bookings are reconciled](0020-calendar-providers-and-pending-booking-reconciliation.md)             | Accepted (implemented in Phase 4)   |

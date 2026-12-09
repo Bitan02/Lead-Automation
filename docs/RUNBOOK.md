@@ -210,6 +210,37 @@ select seq, name, status, input, output from tool_calls where agent_run_id = '<r
 | Worker logs `conversation busy` retries         | Normal under bursts: another run holds the conversation lock.                                                                                                                                                                                         |
 | `LLM_PROVIDER=... needs LLM_API_KEY` at boot    | Set the key and model, or go back to `LLM_PROVIDER=mock`.                                                                                                                                                                                             |
 
+## Calendars and booking
+
+### Connecting Google Calendar
+
+1. In Google Cloud Console, use the same OAuth client as Google sign-in (`GOOGLE_CLIENT_ID` /
+   `GOOGLE_CLIENT_SECRET`). Add the redirect URI `${WEB_ORIGIN}/v1/integrations/google/callback`
+   (locally `http://localhost:3000/v1/integrations/google/callback`).
+2. On the OAuth consent screen add the scopes `calendar.freebusy` and `calendar.events.owned`.
+   While the app is in "Testing", add each tenant's Google account as a test user. Google says
+   refresh tokens of apps in Testing expire after 7 days, so expect to reconnect weekly until the
+   app is verified.
+3. The API and the worker both need `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and
+   `ENCRYPTION_KEYS`.
+4. Signed in as an owner or admin, open `/v1/integrations/google/connect` in the browser (the
+   settings UI arrives in Phase 6).
+
+### Connecting Cal.com
+
+`POST /v1/integrations/calcom` with `{"apiKey": "cal_live_…", "eventTypeId": 123}`. Leave out
+`eventTypeId` and the error lists the account's event types. The API registers a webhook at
+`${PUBLIC_API_URL}/webhooks/calcom/<integrationId>`, so `PUBLIC_API_URL` must be reachable from the
+internet (locally, use a tunnel). Availability, buffers and notice come from the Cal.com event
+type; the booking rule's working hours are not used.
+
+| Symptom                                                            | Likely cause and fix                                                                                                                                     |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent hands off with "calendar connection needs to be reconnected" | `integrations.status = 'error'`: the Google token was revoked or expired. Reconnect.                                                                     |
+| Appointment stuck in `pending`                                     | The calendar didn't answer when booking. The reconciler (every 60 s) confirms it or releases it within 15 min; check worker logs for `reconcile failed`. |
+| Cal.com cancellation not reflected                                 | Check `webhook_events` where `provider = 'calcom:<id>'`. No rows means Cal.com isn't reaching us (URL, tunnel) or the signature fails (401 in API logs). |
+| Reminder not sent                                                  | `scheduled_jobs` row `cancelled` with a reason (opted out, appointment no longer confirmed, quiet hours until the appointment).                          |
+
 ## Operations added in later phases
 
 Deployment (Phase 7).
