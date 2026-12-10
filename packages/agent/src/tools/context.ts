@@ -37,6 +37,8 @@ export interface ToolContext {
   handoff?: { reason: HandoffReason; detail?: string };
   /** Set when this turn offered (new) times: the lead hasn't seen them, so none can be booked yet. */
   offeredThisTurn?: boolean;
+  /** Start times (UTC) of the slots offered before this turn: the lead has seen these. */
+  shownBefore?: string[];
 }
 
 export type ToolResult = Record<string, unknown>;

@@ -173,6 +173,29 @@ describe("qualify and book", () => {
     expect((await conv(convId)).offeredSlots).toHaveLength(3);
   });
 
+  it("books a time the lead saw earlier even if the model fetches the slots again first", async () => {
+    // Seen on Qwen (Groq): after "the first one works" it re-ran get_available_slots, then booked.
+    const { convId, leadId } = await conversation({
+      state: "QUALIFIED",
+      fields: { intent: "buy", area: "Austin", budget_usd: 450000, timeline: "0-3 months" },
+      messages: ["when can we talk?"],
+    });
+    const d = deps(new MockLlm());
+    await run(d, convId);
+    const shown = (await conv(convId)).offeredSlots;
+    await say(convId, "the first one works");
+    const llm = new MockLlm({
+      script: [tool("get_available_slots"), tool("book_appointment", { slot_id: "s_1" }), respond("Booked!")],
+    });
+    const r = await run(deps(llm), convId);
+    expect(r.toolCalls).toEqual([
+      { name: "get_available_slots", status: "ok" },
+      { name: "book_appointment", status: "ok" },
+    ]);
+    const [appt] = await m((tx) => tx.select().from(s.appointments).where(eq(s.appointments.leadId, leadId)));
+    expect(appt!.startsAt).toEqual(new Date(shown[0]!.startUtc));
+  });
+
   it("qualifies from one message, offers 3 slots, then books the one picked", async () => {
     const cal = new MockCalendar();
     const d = deps(new MockLlm(), cal);

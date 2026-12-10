@@ -29,14 +29,15 @@ All numbers were measured on this code on 2026-12-10, on one laptop. Details and
 [docs/PROMPTS.md](docs/PROMPTS.md) for evals,
 [ARCHITECTURE §17](docs/ARCHITECTURE.md#17-implementation-notes-phase-7) for the load test.
 
-| What                                              | Result                                                                                                                                             |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Eval suite: 42 scripted conversations, real model | **39/42 passed, 0 safety violations** on Gemini 3.5 Flash-Lite (free tier). All booking, knowledge, handoff and safety scenarios passed            |
-| Eval suite, mock model (runs in CI)               | 42/42                                                                                                                                              |
-| Reply time with a real model, live app            | Usually 6-12 s from the lead's message to the reply sent; 1.9 model calls per turn. Gemini's free tier had occasional 30-40 s spikes               |
-| Load: 100 leads text at the same instant          | All 100 answered within 60 s with a simulated 1.5 s model (p50 18 s, p95 27 s) and with a simulated 3 s model (p95 51 s). Webhook p95 under 0.25 s |
-| Tests                                             | 149 unit, 196 integration (against real Postgres in Docker) and 5 Playwright end-to-end tests, all passing                                         |
-| Production image                                  | 445 MB, one container for the API and worker; migrates at boot, shuts down cleanly                                                                 |
+| What                                              | Result                                                                                                                                                               |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Eval suite: 42 scripted conversations, real model | **39/42 passed, 0 safety violations** on Gemini 3.5 Flash-Lite (free tier). All booking, knowledge, handoff and safety scenarios passed                              |
+| Eval suite on Groq (free tier)                    | Qwen 3.8 27B: 13 of 23 graded scenarios passed, 0 safety violations, before Groq's daily token cap stopped the run. gpt-oss-120b couldn't run (malformed tool calls) |
+| Eval suite, mock model (runs in CI)               | 42/42                                                                                                                                                                |
+| Reply time with a real model, live app            | Usually 6-12 s from the lead's message to the reply sent; 1.9 model calls per turn. Gemini's free tier had occasional 30-40 s spikes                                 |
+| Load: 100 leads text at the same instant          | All 100 answered within 60 s with a simulated 1.5 s model (p50 18 s, p95 27 s) and with a simulated 3 s model (p95 51 s). Webhook p95 under 0.25 s                   |
+| Tests                                             | 150 unit, 197 integration (against real Postgres in Docker) and 5 Playwright end-to-end tests, all passing                                                           |
+| Production image                                  | 445 MB, one container for the API and worker; migrates at boot, shuts down cleanly                                                                                   |
 
 Honest limits:
 

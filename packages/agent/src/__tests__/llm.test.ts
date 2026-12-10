@@ -125,6 +125,27 @@ describe("OpenAI-compatible (OpenRouter, Mistral)", () => {
     });
     await expect(p.complete(req)).rejects.toBeInstanceOf(RetryableError);
   });
+
+  it("a malformed tool call from the model (Groq tool_use_failed) is retried at once; other 400s are not", async () => {
+    const make = (body: unknown) =>
+      new OpenAiCompatibleProvider({
+        name: "groq",
+        apiKey: "k",
+        model: "m",
+        baseUrl: "u",
+        requiredToolChoice: "required",
+        fetch: fakeFetch(body, 400).impl,
+      });
+    const bad = make({
+      error: { message: "Failed to parse tool call arguments as JSON", code: "tool_use_failed" },
+    });
+    const err = await bad.complete(req).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RetryableError);
+    expect((err as RetryableError).retryAfterMs).toBe(0);
+    await expect(make({ error: { code: "invalid_request_error" } }).complete(req)).rejects.not.toBeInstanceOf(
+      RetryableError,
+    );
+  });
 });
 
 describe("Gemini", () => {

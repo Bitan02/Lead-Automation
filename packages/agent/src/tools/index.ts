@@ -272,6 +272,11 @@ async function findSlots(
 
 async function offer(ctx: ToolContext, slots: Slot[]) {
   const expires = new Date(ctx.now.getTime() + OFFER_TTL_MS);
+  if (!ctx.offeredThisTurn) {
+    const prev = ctx.conversation;
+    const live = prev.offeredSlotsExpireAt && prev.offeredSlotsExpireAt >= ctx.now;
+    ctx.shownBefore = live ? (prev.offeredSlots ?? []).map((x) => x.startUtc) : [];
+  }
   await ctx.tx
     .update(s.conversations)
     .set({ offeredSlots: slots, offeredSlotsExpireAt: expires })
@@ -314,8 +319,9 @@ async function book(ctx: ToolContext, slotId: string, mode: "book" | "reschedule
   const offered = ctx.conversation.offeredSlots ?? [];
   const slot = offered.find((o) => o.id === slotId);
   if (!slot) return err(`slot ${slotId} was not offered; call get_available_slots and offer those`);
-  // Book only a time the lead has seen and picked, never one found in this same turn.
-  if (ctx.offeredThisTurn)
+  // Book only a time the lead has seen and picked, never one found in this same turn. Fetching the
+  // slots again before booking is fine as long as this time was in an earlier offer.
+  if (ctx.offeredThisTurn && !(ctx.shownBefore ?? []).includes(slot.startUtc))
     return err(
       "the lead hasn't seen these times yet: offer them in your reply and book after the lead picks one",
     );

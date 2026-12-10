@@ -1,4 +1,4 @@
-import { request, type Fetch } from "@repo/integrations";
+import { FatalError, RetryableError, request, type Fetch } from "@repo/integrations";
 import {
   priceMicros,
   type LlmMessage,
@@ -103,7 +103,13 @@ export class OpenAiCompatibleProvider implements LlmProvider {
       },
       // Nothing is sent to a lead by this call, so any failure is safe to retry.
       { provider: this.cfg.name, idempotent: true, timeoutMs: this.cfg.timeoutMs ?? 45_000 },
-    );
+    ).catch((err: unknown) => {
+      // Groq returns 400 `tool_use_failed` when the model itself writes a malformed tool call.
+      // That's a bad sample, not a bad request: asking again usually gets a valid one.
+      if (err instanceof FatalError && err.message.includes("tool_use_failed"))
+        throw new RetryableError(err.message, { cause: err, retryAfterMs: 0 });
+      throw err;
+    });
     const json = (await res.json()) as ChatResponse;
     const choice = json.choices?.[0];
     let seq = 0;
