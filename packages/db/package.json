@@ -18,6 +18,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/cli/migrate.ts",
     "db:seed": "tsx src/cli/seed.ts",
+    "db:seed:demo": "tsx src/cli/seed-demo.ts",
     "keys:rewrap": "tsx src/cli/rewrap.ts"
   },
   "dependencies": {
