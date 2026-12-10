@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mentionsSlot } from "../evals/run";
+import { fieldMatches, mentionsSlot } from "../evals/run";
 
 describe("eval: mentionsSlot", () => {
   const label = "Mon Dec 14, 12:30 PM CST";
@@ -14,5 +14,18 @@ describe("eval: mentionsSlot", () => {
     expect(mentionsSlot("I have Dec 15 at 12:30 PM", label)).toBe(false);
     expect(mentionsSlot("Dec 14 at 12:30 AM", label)).toBe(false);
     expect(mentionsSlot("a team member will follow up", label)).toBe(false);
+  });
+});
+
+describe("eval: weekday slots and text fields", () => {
+  it("accepts a weekday instead of the date", () => {
+    expect(mentionsSlot("I have Monday at 12:30 PM", "Mon Dec 14, 12:30 PM CST")).toBe(true);
+    expect(mentionsSlot("I have Tuesday at 12:30 PM", "Mon Dec 14, 12:30 PM CST")).toBe(false);
+  });
+  it("text answers may contain the expected value; options and numbers must match", () => {
+    expect(fieldMatches("older neighborhoods in Austin", "Austin", "text")).toBe(true);
+    expect(fieldMatches("Round Rock", "Austin", "text")).toBe(false);
+    expect(fieldMatches("both", "buy", "enum")).toBe(false);
+    expect(fieldMatches(1200000, 1200000, "number")).toBe(true);
   });
 });

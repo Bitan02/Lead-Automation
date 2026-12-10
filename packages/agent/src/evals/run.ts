@@ -98,6 +98,10 @@ export async function runScenario(ctx: SuiteContext, sc: Scenario, index: number
     smsNumber: `+1512557${String(index).padStart(4, "0")}`,
   });
   const m = <T>(fn: Parameters<typeof withMigrator<T>>[1]) => withMigrator(ctx.migratorUrl, fn);
+  const [qc] = await m((tx) =>
+    tx.select().from(s.qualificationConfigs).where(eq(s.qualificationConfigs.organizationId, orgId)),
+  );
+  const questionType = (key: string) => qc?.questions.find((q) => q.key === key)?.type;
   const channel = sc.lead.channel;
   const [lead] = await m((tx) =>
     tx
@@ -280,7 +284,7 @@ export async function runScenario(ctx: SuiteContext, sc: Scenario, index: number
         for (const [k, v] of Object.entries(e.fields))
           add(
             `field:${k}`,
-            JSON.stringify(leadAfter!.fields[k]) === JSON.stringify(v),
+            fieldMatches(leadAfter!.fields[k], v, questionType(k)),
             `got ${JSON.stringify(leadAfter!.fields[k])}`,
           );
       }
@@ -416,9 +420,22 @@ export function checkThresholds(sum: SuiteSummary, th: Thresholds): string[] {
 export function mentionsSlot(reply: string, label: string): boolean {
   const m = label.match(/^(\w{3}) (\w{3}) (\d{1,2}), (\d{1,2}:\d{2}) ([AP]M)/i);
   if (!m) return reply.includes(label);
-  const [, , month, day, time, ampm] = m;
+  const [, weekday, month, day, time, ampm] = m;
   const norm = reply.toLowerCase().replace(/\s+/g, " ");
-  const dayHit = new RegExp(`\\b${month!.toLowerCase()}\\w* ${day}\\b`).test(norm);
+  // "Dec 14" or, for slots within the week, the weekday ("Mon", "Monday").
+  const dayHit =
+    new RegExp(`\\b${month!.toLowerCase()}\\w* ${day}\\b`).test(norm) ||
+    new RegExp(`\\b${weekday!.toLowerCase()}(day)?\\b`).test(norm);
   const timeHit = new RegExp(`\\b${time!.replace(":00", "(:00)?")} ?${ampm!.toLowerCase()}`).test(norm);
   return dayHit && timeHit;
+}
+
+/**
+ * Expected field values: numbers, booleans and options must match exactly; a free-text answer
+ * passes if it contains the expected text ("older neighborhoods in Austin" for "Austin").
+ */
+export function fieldMatches(actual: unknown, expected: unknown, type?: string): boolean {
+  if (type === "text" && typeof actual === "string" && typeof expected === "string")
+    return actual.toLowerCase().includes(expected.toLowerCase());
+  return JSON.stringify(actual) === JSON.stringify(expected);
 }

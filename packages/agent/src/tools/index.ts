@@ -123,7 +123,19 @@ const updateLeadFields: ToolDef<{ fields: Record<string, string | number | boole
     const missing = ctx.questions
       .filter((q) => q.required && ctx.lead.fields[q.key] === undefined)
       .map((q) => q.key);
-    return { saved, rejected, still_missing: missing };
+    // Tell the model about a disqualifying answer: it can't see the business's rules.
+    const dq = disqualified(ctx.questions, ctx.lead.fields);
+    return {
+      saved,
+      rejected,
+      still_missing: missing,
+      ...(dq
+        ? {
+            disqualified_by: dq,
+            next: "This answer rules the lead out. Call mark_disqualified, then close politely without offering a call.",
+          }
+        : {}),
+    };
   },
 };
 

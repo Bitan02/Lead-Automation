@@ -293,6 +293,18 @@ describe("qualify and book", () => {
     expect(r2.toolCalls).toEqual([{ name: "mark_disqualified", status: "error" }]);
     expect(r2.stateAfter).toBe("QUALIFYING");
   });
+
+  it("tells the model when a saved answer is disqualifying (it can't see the rules)", async () => {
+    const { convId } = await conversation({ messages: ["budget is $50k"] });
+    const llm = new MockLlm({
+      script: [tool("update_lead_fields", { fields: { budget_usd: "50k" } }), respond("Thanks!")],
+    });
+    await run(deps(llm), convId);
+    const toolMsg = llm.requests.at(-1)!.messages.find((x) => x.role === "tool");
+    const result = JSON.parse((toolMsg as { content: string }).content);
+    expect(result).toMatchObject({ disqualified_by: expect.stringContaining("budget_usd lt") });
+    expect(result.next).toMatch(/mark_disqualified/);
+  });
 });
 
 describe("knowledge and handoff", () => {
