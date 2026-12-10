@@ -19,6 +19,8 @@ export interface LlmConfig {
   appName?: string;
   /** Gemini only: thinking level (default "low", for reply latency). */
   thinkingLevel?: "low" | "high" | "default";
+  /** Called when a temporary provider error is retried inside the call. */
+  onRetry?: (info: { attempt: number; waitMs: number; error: string }) => void;
   /** Mock provider only: simulated response time in ms (load tests). */
   mockLatencyMs?: number;
 }
@@ -26,7 +28,7 @@ export interface LlmConfig {
 /** Builds the configured provider; real providers need a key and an explicit model name. */
 export function createLlm(cfg: LlmConfig): LlmProvider {
   if (cfg.provider === "mock") return new MockLlm({ latencyMs: cfg.mockLatencyMs });
-  return new RetryingLlm(createRealLlm({ ...cfg, provider: cfg.provider }));
+  return new RetryingLlm(createRealLlm({ ...cfg, provider: cfg.provider }), { onRetry: cfg.onRetry });
 }
 
 function createRealLlm(cfg: LlmConfig & { provider: Exclude<LlmConfig["provider"], "mock"> }): LlmProvider {

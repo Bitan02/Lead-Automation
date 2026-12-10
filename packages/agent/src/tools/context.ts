@@ -35,6 +35,8 @@ export interface ToolContext {
   /** Text the reply may quote facts from (KB snippets, slot labels, tool results). */
   facts: string[];
   handoff?: { reason: HandoffReason; detail?: string };
+  /** Set when this turn offered (new) times: the lead hasn't seen them, so none can be booked yet. */
+  offeredThisTurn?: boolean;
 }
 
 export type ToolResult = Record<string, unknown>;

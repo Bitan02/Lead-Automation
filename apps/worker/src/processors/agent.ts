@@ -19,6 +19,7 @@ export function createAgentAdapters(env: WorkerEnv, db: Database, logger: Logger
       appName: "lead-automation",
       mockLatencyMs: env.LLM_MOCK_LATENCY_MS,
       thinkingLevel: env.LLM_THINKING_LEVEL,
+      onRetry: (info) => logger.warn({ ...info, provider: env.LLM_PROVIDER }, "LLM call retried"),
     }),
     calendars: createCalendarResolver({
       keyRing: parseKeyRing(env.ENCRYPTION_KEYS, env.ENCRYPTION_ACTIVE_KEY_VERSION),

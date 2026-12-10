@@ -11,6 +11,8 @@ export class RetryingLlm implements LlmProvider {
   constructor(
     private readonly inner: LlmProvider,
     private readonly opts: {
+      /** Called before each retry (for logging). */
+      onRetry?: (info: { attempt: number; waitMs: number; error: string }) => void;
       retries?: number;
       baseMs?: number;
       maxWaitMs?: number;
@@ -38,6 +40,11 @@ export class RetryingLlm implements LlmProvider {
         const backoff = base * 3 ** attempt * (0.75 + Math.random() * 0.5);
         const wait = err.retryAfterMs ?? backoff;
         if (wait > maxWait) throw err;
+        this.opts.onRetry?.({
+          attempt: attempt + 1,
+          waitMs: Math.round(wait),
+          error: err.message.slice(0, 200),
+        });
         await sleep(wait);
       }
     }

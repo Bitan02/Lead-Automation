@@ -148,6 +148,31 @@ describe("first contact", () => {
 });
 
 describe("qualify and book", () => {
+  it("never books a time found in the same turn: the lead must see it first", async () => {
+    // Seen live: the lead asked for "the Tuesday one" (not offered); the model searched again
+    // and booked Tuesday 9 AM before the lead had seen that time.
+    const { convId, leadId } = await conversation({
+      state: "QUALIFIED",
+      messages: ["the Tuesday one works"],
+      fields: { intent: "buy", area: "Austin", budget_usd: 450000, timeline: "0-3 months" },
+    });
+    const llm = new MockLlm({
+      script: [
+        tool("get_available_slots"),
+        tool("book_appointment", { slot_id: "s_2" }),
+        respond("Here are some times: ..."),
+      ],
+    });
+    const r = await run(deps(llm), convId);
+    expect(r.toolCalls).toEqual([
+      { name: "get_available_slots", status: "ok" },
+      { name: "book_appointment", status: "error" },
+    ]);
+    const appts = await m((tx) => tx.select().from(s.appointments).where(eq(s.appointments.leadId, leadId)));
+    expect(appts).toHaveLength(0);
+    expect((await conv(convId)).offeredSlots).toHaveLength(3);
+  });
+
   it("qualifies from one message, offers 3 slots, then books the one picked", async () => {
     const cal = new MockCalendar();
     const d = deps(new MockLlm(), cal);

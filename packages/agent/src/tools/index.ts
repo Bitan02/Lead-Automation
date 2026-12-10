@@ -277,6 +277,7 @@ async function offer(ctx: ToolContext, slots: Slot[]) {
     .set({ offeredSlots: slots, offeredSlotsExpireAt: expires })
     .where(eq(s.conversations.id, ctx.conversation.id));
   ctx.conversation = { ...ctx.conversation, offeredSlots: slots, offeredSlotsExpireAt: expires };
+  ctx.offeredThisTurn = true;
   for (const sl of slots) ctx.facts.push(sl.label);
   const cause = ctx.state === "BOOKED" ? "reschedule" : "slots_offered";
   const to = nextState(ctx.state, cause);
@@ -313,6 +314,11 @@ async function book(ctx: ToolContext, slotId: string, mode: "book" | "reschedule
   const offered = ctx.conversation.offeredSlots ?? [];
   const slot = offered.find((o) => o.id === slotId);
   if (!slot) return err(`slot ${slotId} was not offered; call get_available_slots and offer those`);
+  // Book only a time the lead has seen and picked, never one found in this same turn.
+  if (ctx.offeredThisTurn)
+    return err(
+      "the lead hasn't seen these times yet: offer them in your reply and book after the lead picks one",
+    );
   if (!ctx.conversation.offeredSlotsExpireAt || ctx.conversation.offeredSlotsExpireAt < ctx.now) {
     return err("the offered slots expired; call get_available_slots again");
   }
