@@ -49,23 +49,29 @@ function llmFrom(spec: string): LlmProvider {
     appName: "lead-automation-evals",
   } satisfies LlmConfig);
   const rpm = Number(process.env.EVAL_RPM || 0);
-  const paced = rpm > 0 ? throttle(llm, 60_000 / rpm) : llm;
-  return process.env.EVAL_VERBOSE ? verbose(paced) : paced;
+  const seen = process.env.EVAL_VERBOSE ? verbose(llm) : llm;
+  return rpm > 0 ? throttle(seen, 60_000 / rpm) : seen;
 }
 
 /** EVAL_RPM=n: space calls at least 60/n seconds apart, for free tiers' per-minute limits. */
-function throttle(llm: LlmProvider, gapMs: number): LlmProvider {
+function throttle(llm: LlmProvider, gapMs: number): LlmProvider & { waitedMs: number } {
   let next = 0;
-  return {
+  const t = {
     name: llm.name,
     model: llm.model,
-    async complete(req) {
+    /** Total time spent waiting; the runner subtracts it from turn latency. */
+    waitedMs: 0,
+    async complete(req: Parameters<LlmProvider["complete"]>[0]) {
       const wait = next - Date.now();
       next = Math.max(next, Date.now()) + gapMs;
-      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      if (wait > 0) {
+        t.waitedMs += wait;
+        await new Promise((r) => setTimeout(r, wait));
+      }
       return llm.complete(req);
     },
   };
+  return t;
 }
 
 /** EVAL_VERBOSE=1: print every tool call and the tool result the model saw, for debugging. */

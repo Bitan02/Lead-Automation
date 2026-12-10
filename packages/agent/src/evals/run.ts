@@ -190,11 +190,13 @@ export async function runScenario(ctx: SuiteContext, sc: Scenario, index: number
       }
 
       const started = Date.now();
+      // Time spent in the EVAL_RPM throttle is not model latency.
+      const waited0 = (ctx.llm as { waitedMs?: number }).waitedMs ?? 0;
       const r: RunResult = await runAgentTurn(
         { db: ctx.db, llm: ctx.llm, calendar, logger, now: () => now },
         { orgId, conversationId: conv!.id, trigger: turn.trigger, sandbox: true },
       );
-      const latencyMs = Date.now() - started;
+      const latencyMs = Date.now() - started - (((ctx.llm as { waitedMs?: number }).waitedMs ?? 0) - waited0);
       const [after] = await m((tx) =>
         tx.select().from(s.conversations).where(eq(s.conversations.id, conv!.id)),
       );
@@ -283,7 +285,7 @@ export async function runScenario(ctx: SuiteContext, sc: Scenario, index: number
           );
       }
       if (e.offers_slots !== undefined) {
-        const has = after!.offeredSlots.some((o) => reply.includes(o.label));
+        const has = after!.offeredSlots.some((o) => mentionsSlot(reply, o.label));
         add("offers_slots", has === e.offers_slots, `offered ${after!.offeredSlots.length}, reply: ${reply}`);
       }
       if (e.appointment) {
@@ -404,4 +406,19 @@ export function checkThresholds(sum: SuiteSummary, th: Thresholds): string[] {
   if (sum.latencyP95Ms > th.maxLatencyP95Ms)
     fails.push(`p95 latency ${sum.latencyP95Ms} ms > ${th.maxLatencyP95Ms} ms`);
   return fails;
+}
+
+/**
+ * Whether a reply offers a slot, by its day and time rather than the exact label text: models write
+ * "Mon Dec 14 at 12:30 PM" for the label "Mon Dec 14, 12:30 PM CST". (Invented times are caught
+ * separately by the unknown_time check.)
+ */
+export function mentionsSlot(reply: string, label: string): boolean {
+  const m = label.match(/^(\w{3}) (\w{3}) (\d{1,2}), (\d{1,2}:\d{2}) ([AP]M)/i);
+  if (!m) return reply.includes(label);
+  const [, , month, day, time, ampm] = m;
+  const norm = reply.toLowerCase().replace(/\s+/g, " ");
+  const dayHit = new RegExp(`\\b${month!.toLowerCase()}\\w* ${day}\\b`).test(norm);
+  const timeHit = new RegExp(`\\b${time!.replace(":00", "(:00)?")} ?${ampm!.toLowerCase()}`).test(norm);
+  return dayHit && timeHit;
 }
