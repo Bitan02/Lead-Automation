@@ -23,7 +23,7 @@
 9. Risks
 10. Phase plan (task breakdown)
 11. Resolved questions
-    12–17. Implementation notes (Phases 2–7)
+    12–18. Implementation notes (Phases 2–8)
 
 ---
 
@@ -1020,7 +1020,7 @@ eventTypeId?}` registers our webhook; `GET /v1/integrations` lists connections w
 
 - **Evals:** 42 scenarios (qualify, book, knowledge, handoff, safety, lifecycle). The mock model
   passes 42/42 with 0 universal violations. The 17 rubric checks need a real model and were
-  skipped. The real-model comparison is still pending an LLM key.
+  skipped. Real-model scores (added 2026-12-10): see [PROMPTS.md](PROMPTS.md).
 - **End-to-end:** Playwright in `tools/e2e`, 5 tests: sign-in redirects and security headers;
   sign-up through onboarding and the test chat; a lead's SMS appearing live, AI reply, takeover,
   staff reply and hand-back; export and erase. They pass against the dev servers, `next start`, and
@@ -1058,10 +1058,24 @@ eventTypeId?}` registers our webhook; `GET /v1/integrations` lists connections w
   The webhook accepted all 100 in under 0.25 s (p95). The bottleneck is concurrent AI turns, so
   the default rose from 4 to 12 and the worker's pool now scales with it. These numbers come from a
   laptop, not the free host's smaller CPU, and the 1.5 s and 3 s rows use a simulated model, not a
-  real one. Real model latency is unmeasured until a key exists.
+  real one. Real-model latency was measured later (6-12 s per reply on Gemini's free tier; see
+  [PROMPTS.md](PROMPTS.md)).
 
 - **Not done:**
   - Nothing has been deployed to Vercel or Northflank (that needs your accounts).
   - Northflank's Postgres version offering is unverified.
   - The CSP still allows inline scripts.
   - Erase does not reach the CRM, the calendar or the provider logs.
+
+## 18. Implementation notes (Phase 8)
+
+- **Real models:** see [PROMPTS.md](PROMPTS.md) for scores, latency, free-tier limits and the bugs
+  only a real model found. Prompt 1.0.1 adds today's date; tools now report disqualifying answers
+  and refuse to book a time offered in the same turn.
+- **Sample history:** `pnpm db:seed:demo` (`packages/db/src/demo-history.ts`) adds about 30 days of
+  made-up leads to Acme Realty, so a fresh install has a populated inbox and analytics page. It's
+  deterministic, idempotent, and marks every lead with an `@sample.invalid` email. Bookings respect
+  the calendar's no-overlap constraint; past appointments are completed or no-shows. The data is
+  for demos and screenshots only; measured results come from evals and the load test.
+- **Portfolio docs:** README with diagram, measured results and screenshots; a five-minute
+  [demo script](DEMO.md); `pnpm --filter @repo/e2e screenshots` regenerates the screenshots.

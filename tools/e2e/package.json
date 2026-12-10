@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "e2e": "playwright test",
+    "screenshots": "node screenshots.ts",
     "lint": "eslint tests",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

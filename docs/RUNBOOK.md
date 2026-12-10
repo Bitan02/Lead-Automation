@@ -11,6 +11,7 @@ Copy-Item .env.example .env   # then set BETTER_AUTH_SECRET and ENCRYPTION_KEYS 
 pnpm infra:up            # Postgres 18, Redis, Mailpit
 pnpm db:migrate
 pnpm db:seed             # demo tenant "Acme Realty"
+pnpm db:seed:demo        # optional: ~30 days of sample leads (emails @sample.invalid)
 pnpm dev                 # web :3000, api :4000, worker metrics :4100
 ```
 
