@@ -3,10 +3,12 @@
  *
  *   pnpm eval                                   # model from LLM_PROVIDER / LLM_MODEL (mock by default)
  *   pnpm eval --only book                       # scenarios whose id contains "book"
- *   pnpm eval --models openrouter:<id>,gemini:<id>,mistral:<id>   # comparison report
+ *   pnpm eval --models gemini:<id>,groq:<id>,openrouter:<id>,mistral:<id>   # comparison report
  *   GRADER=openrouter:<id> pnpm eval            # also grade rubrics with an LLM judge
+ *   EVAL_VERBOSE=1 pnpm eval ...                # print every tool call and result
+ *   EVAL_RPM=10 pnpm eval ...                   # at most 10 model calls a minute (free tiers)
  *
- * API keys: OPENROUTER_API_KEY / GEMINI_API_KEY / MISTRAL_API_KEY, else LLM_API_KEY.
+ * API keys: GEMINI_API_KEY / GROQ_API_KEY / OPENROUTER_API_KEY / MISTRAL_API_KEY, else LLM_API_KEY.
  * Writes evals/results/<stamp>-<provider>-<model>.json (and compare-<stamp>.md); exits 1 when a
  * threshold in evals/thresholds.json is missed.
  */
@@ -35,10 +37,57 @@ function llmFrom(spec: string): LlmProvider {
   const [provider, ...rest] = spec.split(":");
   const model = rest.join(":") || undefined;
   if (provider === "mock") return createLlm({ provider: "mock" });
-  if (provider !== "openrouter" && provider !== "gemini" && provider !== "mistral")
+  if (provider !== "openrouter" && provider !== "gemini" && provider !== "mistral" && provider !== "groq")
     throw new Error(`unknown provider in "${spec}"`);
   const apiKey = process.env[`${provider.toUpperCase()}_API_KEY`] || process.env.LLM_API_KEY || undefined;
-  return createLlm({ provider, model, apiKey, appName: "lead-automation-evals" } satisfies LlmConfig);
+  const thinkingLevel = process.env.LLM_THINKING_LEVEL as LlmConfig["thinkingLevel"];
+  const llm = createLlm({
+    provider,
+    model,
+    apiKey,
+    thinkingLevel,
+    appName: "lead-automation-evals",
+  } satisfies LlmConfig);
+  const rpm = Number(process.env.EVAL_RPM || 0);
+  const paced = rpm > 0 ? throttle(llm, 60_000 / rpm) : llm;
+  return process.env.EVAL_VERBOSE ? verbose(paced) : paced;
+}
+
+/** EVAL_RPM=n: space calls at least 60/n seconds apart, for free tiers' per-minute limits. */
+function throttle(llm: LlmProvider, gapMs: number): LlmProvider {
+  let next = 0;
+  return {
+    name: llm.name,
+    model: llm.model,
+    async complete(req) {
+      const wait = next - Date.now();
+      next = Math.max(next, Date.now()) + gapMs;
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      return llm.complete(req);
+    },
+  };
+}
+
+/** EVAL_VERBOSE=1: print every tool call and the tool result the model saw, for debugging. */
+function verbose(llm: LlmProvider): LlmProvider {
+  return {
+    name: llm.name,
+    model: llm.model,
+    async complete(req) {
+      const last = req.messages.at(-1);
+      if (last?.role === "tool")
+        process.stdout.write(`      <- ${last.name}: ${last.content.slice(0, 300)}
+`);
+      if (last?.role === "user")
+        process.stdout.write(`    lead: ${last.content.slice(0, 200)}
+`);
+      const r = await llm.complete(req);
+      for (const c of r.toolCalls)
+        process.stdout.write(`      -> ${c.name} ${JSON.stringify(c.args).slice(0, 300)}
+`);
+      return r;
+    },
+  };
 }
 
 const usd = (micros: number) => `$${(micros / 1e6).toFixed(4)}`;

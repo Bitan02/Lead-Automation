@@ -164,16 +164,18 @@ tell (ADR-0018). Check the provider console before resending manually.
 The agent uses the scripted mock until you set a provider in `.env`:
 
 ```dotenv
-LLM_PROVIDER=openrouter        # or gemini, mistral
+LLM_PROVIDER=gemini           # or groq, openrouter, mistral
 LLM_MODEL=<model id from the provider's catalog>
 LLM_API_KEY=<your key>
-# Optional, only if the provider doesn't report cost (OpenRouter does):
+LLM_THINKING_LEVEL=low        # Gemini only; default low. "high" is slower and uses more tokens
+# Optional, only if the provider doesn't report cost (OpenRouter does; Gemini and Groq don't):
 LLM_PRICE_INPUT_PER_MTOK=0.10
 LLM_PRICE_OUTPUT_PER_MTOK=0.40
 ```
 
 Restart the worker after changing it. Every run records provider, model, prompt version, tokens
-and cost in `agent_runs`.
+and cost in `agent_runs`. Temporary provider errors (429, 503, network) are retried twice inside
+the call (1 s, then 3 s, or the provider's retry-after up to 5 s) before the queue's own retry.
 
 ### Talking to the agent locally
 
@@ -192,11 +194,11 @@ replies are stored as delivered and never sent. Simulated leads are real rows na
 pnpm eval                                              # model from .env (mock by default)
 pnpm eval --only book                                  # scenarios whose id contains "book"
 $env:GRADER="openrouter:<model>"; pnpm eval            # also grade rubrics
-pnpm eval --models "openrouter:<a>,gemini:<b>,mistral:<c>"   # comparison report
+pnpm eval --models "gemini:<a>,groq:<b>"                  # comparison report
 ```
 
-Docker must be running (each run starts a throwaway Postgres). Keys: `OPENROUTER_API_KEY`,
-`GEMINI_API_KEY`, `MISTRAL_API_KEY`, falling back to `LLM_API_KEY`. Exit code 1 means a threshold
+Docker must be running (each run starts a throwaway Postgres). Keys: `GEMINI_API_KEY`,
+`GROQ_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, falling back to `LLM_API_KEY`. Exit code 1 means a threshold
 in `packages/agent/evals/thresholds.json` was missed. Record new prompt versions' scores in
 `docs/PROMPTS.md`.
 

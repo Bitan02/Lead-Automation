@@ -1,6 +1,14 @@
-import { RetryableError } from "@repo/shared";
 import { describe, expect, it } from "vitest";
-import { createLlm, GeminiProvider, OpenAiCompatibleProvider, toGeminiSchema, type LlmRequest } from "../llm";
+import { RetryableError } from "@repo/shared";
+import {
+  createLlm,
+  GeminiProvider,
+  OpenAiCompatibleProvider,
+  RetryingLlm,
+  toGeminiSchema,
+  toGeminiTool,
+  type LlmRequest,
+} from "../llm";
 
 function fakeFetch(body: unknown, status = 200) {
   const calls: Array<{ url: string; init: RequestInit }> = [];
@@ -171,6 +179,36 @@ describe("Gemini", () => {
       properties: { a: { type: "array", items: { type: "object" } } },
     });
   });
+
+  it("converts every tool schema to fields Gemini accepts (records, unions, nullable)", () => {
+    const record = toGeminiSchema({
+      type: "object",
+      properties: {
+        fields: {
+          description: "Facts",
+          type: "object",
+          propertyNames: { type: "string" },
+          additionalProperties: { type: ["string", "number", "boolean", "null"] },
+        },
+        note: { type: ["string", "null"], const: "x" },
+        // A property literally named like a keyword must survive.
+        pattern: { type: "string" },
+      },
+    });
+    expect(record).toEqual({
+      type: "object",
+      properties: {
+        fields: {
+          type: "object",
+          description: "Facts An object of key-value pairs (values: string, number, boolean, null).",
+        },
+        note: { type: "string", nullable: true },
+        pattern: { type: "string" },
+      },
+    });
+    const either = toGeminiSchema({ type: ["string", "number"] });
+    expect(either).toEqual({ anyOf: [{ type: "string" }, { type: "number" }] });
+  });
 });
 
 describe("createLlm", () => {
@@ -181,5 +219,156 @@ describe("createLlm", () => {
     expect(createLlm({ provider: "mistral", apiKey: "k", model: "mistral-small-latest" }).name).toBe(
       "mistral",
     );
+  });
+});
+
+describe("RetryingLlm", () => {
+  const req = { system: "s", messages: [], tools: [] } as unknown as LlmRequest;
+  const ok = {
+    text: "hi",
+    toolCalls: [],
+    model: "m",
+    usage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, costMicros: 0 },
+  };
+  const flaky = (failures: Error[]) => ({
+    name: "x",
+    model: "m",
+    calls: 0,
+    async complete() {
+      this.calls++;
+      const e = failures.shift();
+      if (e) throw e;
+      return ok;
+    },
+  });
+  const sleep = async () => {};
+
+  it("retries temporary failures, then succeeds", async () => {
+    const inner = flaky([new RetryableError("503"), new RetryableError("429", { retryAfterMs: 2000 })]);
+    await expect(new RetryingLlm(inner, { sleep }).complete(req)).resolves.toBe(ok);
+    expect(inner.calls).toBe(3);
+  });
+
+  it("gives up after the retry budget, on permanent errors, and on long retry-after", async () => {
+    const many = flaky([new RetryableError("a"), new RetryableError("b"), new RetryableError("c")]);
+    await expect(new RetryingLlm(many, { sleep }).complete(req)).rejects.toThrow("c");
+    const fatal = flaky([new Error("400 bad schema")]);
+    await expect(new RetryingLlm(fatal, { sleep }).complete(req)).rejects.toThrow("400");
+    expect(fatal.calls).toBe(1);
+    const slow = flaky([new RetryableError("429", { retryAfterMs: 60_000 })]);
+    await expect(new RetryingLlm(slow, { sleep }).complete(req)).rejects.toThrow("429");
+    expect(slow.calls).toBe(1);
+  });
+});
+
+describe("Gemini thought signatures", () => {
+  it("returns the signature on the tool call and sends it back on the next request", async () => {
+    const f = fakeFetch({
+      candidates: [
+        {
+          content: {
+            parts: [
+              {
+                functionCall: { name: "update_lead_fields", args: { fields: {} } },
+                thoughtSignature: "sig-1",
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const llm = new GeminiProvider({ apiKey: "g", model: "gemini-x", fetch: f.impl });
+    const base = { system: "s", tools: [], toolChoice: "required" as const };
+    const first = await llm.complete({ ...base, messages: [{ role: "user", content: "hi" }] });
+    expect(first.toolCalls[0]).toMatchObject({ name: "update_lead_fields", signature: "sig-1" });
+
+    await llm.complete({
+      ...base,
+      messages: [
+        { role: "user", content: "hi" },
+        { role: "assistant", toolCalls: first.toolCalls },
+        { role: "tool", toolCallId: first.toolCalls[0]!.id, name: "update_lead_fields", content: "{}" },
+      ],
+    });
+    const body = JSON.parse(f.calls[1]!.init.body as string);
+    expect(body.contents[1].parts[0]).toMatchObject({ thoughtSignature: "sig-1" });
+  });
+});
+
+describe("Gemini map parameters", () => {
+  const spec = {
+    name: "update_lead_fields",
+    description: "d",
+    parameters: {
+      type: "object",
+      properties: {
+        fields: {
+          type: "object",
+          propertyNames: { type: "string" },
+          additionalProperties: { type: ["string", "number", "boolean"] },
+        },
+      },
+      required: ["fields"],
+    },
+  };
+
+  it("declares maps as key/value pair lists", () => {
+    const { declaration, records } = toGeminiTool(spec);
+    expect([...records]).toEqual(["fields"]);
+    expect(
+      (declaration.parameters as { properties: Record<string, unknown> }).properties.fields,
+    ).toMatchObject({
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          key: { type: "string" },
+          value: { type: "string", description: "The value as text" },
+        },
+      },
+    });
+  });
+
+  it("turns returned pairs into an object, and back into pairs in history", async () => {
+    const f = fakeFetch({
+      candidates: [
+        {
+          content: {
+            parts: [
+              {
+                functionCall: {
+                  name: "update_lead_fields",
+                  args: {
+                    fields: [
+                      { key: "area", value: "Round Rock" },
+                      { key: "budget_usd", value: 450000 },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const llm = new GeminiProvider({ apiKey: "g", model: "m", fetch: f.impl });
+    const base = { system: "s", tools: [spec], toolChoice: "required" as const };
+    const r = await llm.complete({ ...base, messages: [{ role: "user", content: "hi" }] });
+    expect(r.toolCalls[0]!.args).toEqual({ fields: { area: "Round Rock", budget_usd: 450000 } });
+    await llm.complete({
+      ...base,
+      messages: [
+        { role: "user", content: "hi" },
+        { role: "assistant", toolCalls: r.toolCalls },
+        { role: "tool", toolCallId: r.toolCalls[0]!.id, name: "update_lead_fields", content: "{}" },
+      ],
+    });
+    const body = JSON.parse(f.calls[1]!.init.body as string);
+    expect(body.contents[1].parts[0].functionCall.args).toEqual({
+      fields: [
+        { key: "area", value: "Round Rock" },
+        { key: "budget_usd", value: 450000 },
+      ],
+    });
   });
 });

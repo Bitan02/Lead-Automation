@@ -9,7 +9,7 @@ import {
 } from "./types";
 
 export interface OpenAiCompatibleConfig {
-  name: "openrouter" | "mistral";
+  name: "openrouter" | "mistral" | "groq";
   apiKey: string;
   model: string;
   baseUrl: string;

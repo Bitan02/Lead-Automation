@@ -12,6 +12,11 @@ export interface LlmToolCall {
   name: string;
   /** Parsed JSON arguments (unvalidated: callers re-validate with Zod). */
   args: unknown;
+  /**
+   * Opaque provider state that must be sent back with this call in the next request (Gemini 3's
+   * thought signature; without it Gemini rejects the follow-up with a 400).
+   */
+  signature?: string;
 }
 
 export type LlmMessage =

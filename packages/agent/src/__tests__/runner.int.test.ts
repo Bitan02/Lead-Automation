@@ -1,7 +1,7 @@
 import { and, createDatabase, eq, inArray, schema as s, type Database } from "@repo/db";
 import { seed, startTestDatabase, withMigrator, type TestDatabase } from "@repo/db/testing";
 import { MockCalendar } from "@repo/integrations";
-import { RetryableError } from "@repo/shared";
+import { FatalError, RetryableError } from "@repo/shared";
 import { createLogger } from "@repo/shared/logger";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MockLlm, type Scripted } from "../llm/mock";
@@ -141,7 +141,7 @@ describe("first contact", () => {
       stateAfter: "ENGAGED",
       provider: "mock",
     });
-    expect(runRow!.promptVersion).toMatch(/^1\.0\.0\+/);
+    expect(runRow!.promptVersion).toMatch(/^1\.0\.1\+/);
     // A duplicate new_lead job does nothing.
     expect((await run(deps(), convId, { trigger: "new_lead" })).outcome).toBe("skipped");
   });
@@ -547,6 +547,30 @@ describe("pre-LLM guards and concurrency", () => {
     const r = await run(deps(broken), convId, { isLastAttempt: true });
     expect(r).toMatchObject({ outcome: "handoff", reason: "error" });
     expect(r.reply).toMatch(/team will follow up/);
+  });
+
+  it("permanent model errors and long waits (daily quota) hand off at once instead of retrying", async () => {
+    const failing = (err: Error): LlmProvider => ({
+      name: "failing",
+      model: "failing",
+      complete: async () => {
+        throw err;
+      },
+    });
+    for (const err of [
+      new FatalError("gemini 400: invalid schema"),
+      new RetryableError("gemini 429: daily quota", { retryAfterMs: 80 * 60_000 }),
+    ]) {
+      const { convId } = await conversation({ messages: ["hello"] });
+      const r = await run(deps(failing(err)), convId);
+      expect(r).toMatchObject({ outcome: "handoff", reason: "error" });
+      expect(r.reply).toMatch(/team will follow up/);
+    }
+    // A short rate limit is still retried.
+    const { convId } = await conversation({ messages: ["hello"] });
+    await expect(
+      run(deps(failing(new RetryableError("429", { retryAfterMs: 5_000 }))), convId),
+    ).rejects.toBeInstanceOf(RetryableError);
   });
 
   it("sandbox runs store the reply as delivered without the outbox", async () => {

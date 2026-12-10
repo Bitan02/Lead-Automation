@@ -283,11 +283,13 @@ const getAvailableSlots: ToolDef<{ from_date?: string; to_date?: string }> = {
     to_date: z.iso.date().optional().describe("YYYY-MM-DD, latest day the lead wants"),
   }),
   async run(ctx, input) {
+    // A date before today (a model guessing the wrong year) would only ever find nothing: ignore it.
+    const yesterday = ctx.now.getTime() - 86_400_000;
+    const from = input.from_date ? new Date(`${input.from_date}T00:00:00Z`) : undefined;
+    const toDay = input.to_date ? new Date(`${input.to_date}T00:00:00Z`) : undefined;
     const r = await findSlots(ctx, {
-      from: input.from_date ? new Date(`${input.from_date}T00:00:00Z`) : undefined,
-      to: input.to_date
-        ? new Date(new Date(`${input.to_date}T00:00:00Z`).getTime() + 2 * 86_400_000)
-        : undefined,
+      from: from && from.getTime() >= yesterday ? from : undefined,
+      to: toDay && toDay.getTime() >= yesterday ? new Date(toDay.getTime() + 2 * 86_400_000) : undefined,
     });
     if ("error" in r) return err(r.error);
     await offer(ctx, r.slots);

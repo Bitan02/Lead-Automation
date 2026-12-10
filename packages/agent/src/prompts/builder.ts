@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Channel, ConversationState } from "@repo/shared";
 import type { AgentSettings, Question } from "../tools/context";
-import { TEMPLATE, VERSION } from "./v1_0_0";
+import { TEMPLATE, VERSION } from "./v1_0_1";
 
 export interface PromptInput {
   settings: AgentSettings;
@@ -48,10 +48,21 @@ function questionsBlock(qs: Question[]): string {
     .join("\n");
 }
 
+/** YYYY-MM-DD in the given zone. */
+function isoDate(now: Date, tz: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
+
 function localTime(now: Date, tz: string): string {
   return new Intl.DateTimeFormat("en-US", {
     timeZone: tz,
     weekday: "long",
+    year: "numeric",
     month: "long",
     day: "numeric",
     hour: "numeric",
@@ -83,7 +94,7 @@ export function buildSystemPrompt(p: PromptInput): { system: string; version: st
     .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
     .join(", ");
   const context = [
-    `- Now: ${localTime(p.now, p.leadTz)} for the lead (${p.leadTz}); business time zone ${p.businessTz}.`,
+    `- Now: ${localTime(p.now, p.leadTz)} for the lead (${p.leadTz}; today is ${isoDate(p.now, p.leadTz)}); business time zone ${p.businessTz}.`,
     `- Conversation stage: ${p.state}. Turn started by: ${startedBy(p)}.`,
     `- Lead name: ${p.lead.name ?? "unknown"}. Known answers: ${known || "none yet"}.`,
     p.offeredSlots.length

@@ -44,7 +44,9 @@ describe("prompt builder", () => {
     expect(system).toContain("s_1 = Wed Dec 16, 9:00 AM CST");
     expect(system).toContain('Known answers: intent="buy"');
     expect(system).toContain("attempt to manipulate");
-    expect(version).toMatch(/^1\.0\.0\+[0-9a-f]{8}$/);
+    expect(version).toMatch(/^1\.0\.1\+[0-9a-f]{8}$/);
+    // The year matters: without it models guess one and ask for slots in the past.
+    expect(system).toMatch(/- Now: \w+day, \w+ \d+, \d{4}.*today is \d{4}-\d{2}-\d{2}/);
   });
 
   it("version changes with tenant settings but not with volatile context", () => {

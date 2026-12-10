@@ -54,8 +54,10 @@ export const providerEnv = z.object({
   EMAIL_PROVIDER: z.enum(["mock", "resend"]).default("mock"),
   CALENDAR_PROVIDER: z.enum(["mock", "google", "calcom"]).default("mock"),
   CRM_PROVIDER: z.enum(["mock", "hubspot"]).default("mock"),
-  LLM_PROVIDER: z.enum(["mock", "openrouter", "gemini", "mistral"]).default("mock"),
+  LLM_PROVIDER: z.enum(["mock", "openrouter", "gemini", "mistral", "groq"]).default("mock"),
   LLM_MODEL: z.string().optional(),
+  /** Gemini only: "low" (default, faster replies), "high", or "default" (the model's own choice). */
+  LLM_THINKING_LEVEL: z.enum(["low", "high", "default"]).optional(),
   /** LLM_PROVIDER=mock only: simulated model response time in ms (load tests). */
   LLM_MOCK_LATENCY_MS: z.coerce.number().int().min(0).optional(),
   LLM_API_KEY: z.string().optional(),

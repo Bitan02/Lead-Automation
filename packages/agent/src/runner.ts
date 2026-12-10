@@ -22,7 +22,7 @@ import {
 } from "@repo/db";
 import { MockCalendar, type CalendarAdapter } from "@repo/integrations";
 import type { AgentTrigger, Producer } from "@repo/queue";
-import { RetryableError, type ConversationState } from "@repo/shared";
+import { FatalError, RetryableError, type ConversationState } from "@repo/shared";
 import type { Logger } from "@repo/shared/logger";
 import { z } from "zod";
 import {
@@ -95,6 +95,17 @@ export interface RunResult {
   llmCalls?: number;
   usage?: LlmUsage;
   guardrails?: Array<Record<string, unknown>>;
+}
+
+/**
+ * Model failures that retrying won't fix within the reply promise: a permanent error (bad key,
+ * rejected request; the queue would dead-letter the job and the lead would hear nothing) or a
+ * provider asking us to wait more than a minute (e.g. a daily quota). These get the holding reply
+ * and a staff handoff now instead of a retry.
+ */
+function giveUpNow(err: unknown): boolean {
+  if (err instanceof FatalError) return true;
+  return err instanceof RetryableError && (err.retryAfterMs ?? 0) > 60_000;
 }
 
 const respondSpec = (): LlmToolSpec => ({
@@ -431,7 +442,7 @@ async function turn(
       usage = addUsage(usage, r.usage);
       return r;
     } catch (err) {
-      if (input.isLastAttempt) {
+      if (input.isLastAttempt || giveUpNow(err)) {
         guardrails.push({ check: "llm_call", result: "failed", error: (err as Error).message });
         return "failed";
       }
