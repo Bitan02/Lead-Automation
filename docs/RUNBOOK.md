@@ -322,34 +322,6 @@ Postgres 18 as a Northflank addon. Recheck the free-tier terms first; they chang
 6. **Check:** `curl https://<server>/readyz` returns 200; the inbox shows "Live"; the sandbox chat
    gets a reply. Provider webhooks (Twilio, Resend) go to `https://<server>/webhooks/...`.
 
-### Web app on Hostinger instead of Vercel
-
-Hostinger's Node.js web apps build one folder with npm, so pack the web app first. The script
-copies `apps/web`, folds in the one file it uses from `packages/auth`, pins dependency versions
-with a lockfile, writes the API address into `.env.production` (read at build time), and runs
-PostCSS in worker threads (Hostinger's build sandbox blocks the loopback connections Turbopack's
-child processes use).
-
-1. Pack it, with the server's public URL:
-
-   ```powershell
-   pnpm deploy:hostinger --api-url https://<server>
-   ```
-
-   This writes `dist/hostinger-web.tar.gz`.
-
-2. In hPanel, add a Node.js web app and choose to upload files. Upload the archive. Settings:
-   framework **Next.js**, Node **22** or **24**, root directory empty (the archive root), build
-   script `build`, package manager **npm**. No environment variables are needed.
-3. Once it's live, note its address (Hostinger's temporary domain or your own) and point the
-   server at it: on the server service set `WEB_ORIGIN` and `BETTER_AUTH_URL` to
-   `https://<that address>` with no trailing slash, then restart. The server trusts one web
-   origin, so after this the old Vercel site can no longer sign in.
-4. Check: the sign-in page loads, `https://<that address>/api/auth/ok` returns `{"ok":true}`,
-   you can sign in, and the inbox shows "Live".
-
-To update later: pull, run step 1 again and upload the new archive with Hostinger's redeploy.
-
 **Running it locally the same way:** `pnpm --filter @repo/server build`, then from `apps/server`:
 `RUN_MIGRATIONS=true MIGRATIONS_DIR=../../packages/db/drizzle node --env-file=../../.env dist/main.js`.
 Or `docker build -t lead-automation-server .` and `docker run --env-file .env -p 4000:4000 …`

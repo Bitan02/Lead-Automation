@@ -23,8 +23,7 @@
     "infra:up": "docker compose -f infra/docker-compose.yml up -d",
     "infra:down": "docker compose -f infra/docker-compose.yml down",
     "simulate": "pnpm --filter @repo/agent simulate",
-    "eval": "pnpm --filter @repo/agent eval",
-    "deploy:hostinger": "node tools/deploy/hostinger-web.mjs"
+    "eval": "pnpm --filter @repo/agent eval"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
