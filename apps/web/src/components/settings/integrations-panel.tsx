@@ -46,7 +46,7 @@ export function IntegrationsPanel({ compact = false }: { compact?: boolean }) {
           role="status"
           className={
             notice.ok
-              ? "rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800"
+              ? "rounded-md bg-success-soft px-3 py-2 text-sm text-success-soft-foreground"
               : "rounded-md bg-red-50 px-3 py-2 text-sm text-red-800"
           }
         >
@@ -109,7 +109,7 @@ function Current({ row, onDisconnected }: { row: Integration | undefined; onDisc
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
       <div className="flex items-center gap-2 text-sm">
         {row.status === "connected" ? (
-          <CheckCircle2 className="size-4 text-emerald-600" aria-hidden />
+          <CheckCircle2 className="size-4 text-success" aria-hidden />
         ) : (
           <CircleAlert className="size-4 text-red-600" aria-hidden />
         )}

@@ -992,6 +992,14 @@ eventTypeId?}` registers our webhook; `GET /v1/integrations` lists connections w
   Inbox (`/inbox`, `/inbox/<id>`; the staff alert link lands here), Leads (`/leads`,
   `/leads/<id>`), Analytics (`/dashboard`), Settings (`/settings/<tab>`), Admin (`/admin`, owners
   and admins only) and the onboarding wizard (`/onboarding`).
+- **Look and feel:** flat and light, built for people who aren't technical. Tokens live in
+  `apps/web/src/app/globals.css` (canvas, primary blue #2563eb, one orange accent, and success,
+  warning and destructive, each with a soft variant); components use the token names, never raw
+  hex. Plus Jakarta Sans is self-hosted with `next/font`, so the CSP stays `font-src 'self'`.
+  Rules: text contrast at least 4.5:1; status is never shown by color alone (badges carry a dot
+  and a word, the stage filter has text); Lucide icons, no emoji; transitions 150–200 ms and off
+  under `prefers-reduced-motion`; controls at least 36 px high. The reasoning panel names tools in
+  plain words ("Checked the calendar") and keeps the raw tool name inside each step's details.
 - **Live inbox** (ADR-0014): `GET /v1/events` streams change notices from Postgres NOTIFY triggers.
   The inbox shows a Live / Reconnecting indicator and re-fetches the list and the open thread.
 - **Reasoning panel:** `GET /v1/conversations/:id/runs` returns each AI turn with its trigger,

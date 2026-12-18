@@ -34,7 +34,8 @@ try {
     .getByText("Booked", { exact: true })
     .first()
     .click();
-  await page.getByText("You're all set").first().waitFor();
+  // Any message in the open thread; the exact wording depends on the seed.
+  await page.getByRole("region", { name: "Conversation" }).locator("ol > li").first().waitFor();
   await page.waitForTimeout(500);
   await shot("inbox");
 

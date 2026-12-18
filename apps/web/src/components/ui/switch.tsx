@@ -27,7 +27,7 @@ export function Switch({
         onClick={() => onChange(!checked)}
         className={cn(
           "relative mt-0.5 inline-flex h-5 w-9 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
-          checked ? "bg-primary" : "bg-slate-300",
+          checked ? "bg-primary" : "bg-border-strong",
         )}
       >
         <span

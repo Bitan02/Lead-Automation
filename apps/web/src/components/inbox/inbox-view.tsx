@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, PanelRightClose, PanelRightOpen } from "lucide-react";
+import { ArrowLeft, MessagesSquare, PanelRightClose, PanelRightOpen } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ConversationList, type InboxFilter } from "@/components/inbox/conversation-list";
@@ -53,25 +53,35 @@ export function InboxView({ selectedId }: { selectedId?: string }) {
   }
 
   return (
-    <div className="-mx-4 -my-6 flex h-[calc(100vh-3.5rem)] lg:-mx-8 lg:h-screen">
+    <div className="-mx-4 -my-6 flex h-[calc(100dvh-3.5rem)] sm:-mx-6 lg:-mx-8 lg:-my-8 lg:h-dvh">
       <section
         aria-label="Conversation list"
         className={cn(
-          "w-full shrink-0 border-r border-border bg-background md:w-80",
+          "flex w-full shrink-0 flex-col border-r border-border bg-background md:w-80 2xl:w-96",
           selectedId && "hidden md:block",
         )}
       >
-        <div className="flex items-center justify-between border-b border-border px-3 py-3">
-          <h1 className="text-lg font-semibold">Inbox</h1>
-          <span className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
-            <span
-              aria-hidden
-              className={cn("size-2 rounded-full", live ? "bg-emerald-500" : "bg-slate-300")}
-            />
+        <div className="flex items-center justify-between px-4 pb-3 pt-4">
+          <h1 className="text-xl font-bold tracking-tight">Inbox</h1>
+          <span
+            className={cn(
+              "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold",
+              live ? "bg-success-soft text-success-soft-foreground" : "bg-muted text-muted-foreground",
+            )}
+            role="status"
+          >
+            <span aria-hidden className="relative flex size-2">
+              {live && (
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60 motion-reduce:hidden" />
+              )}
+              <span
+                className={cn("relative size-2 rounded-full", live ? "bg-success" : "bg-border-strong")}
+              />
+            </span>
             {live ? "Live" : "Reconnecting…"}
           </span>
         </div>
-        <div className="h-[calc(100%-3.25rem)]">
+        <div className="min-h-0 flex-1">
           <ConversationList
             items={list.data?.items}
             loading={list.loading}
@@ -87,12 +97,15 @@ export function InboxView({ selectedId }: { selectedId?: string }) {
       <section
         aria-label="Conversation"
         className={cn(
-          "min-w-0 flex-1 bg-muted/30",
+          "min-w-0 flex-1 bg-canvas",
           !selectedId && "hidden md:flex md:items-center md:justify-center",
         )}
       >
         {!selectedId ? (
-          <EmptyState title="Pick a conversation">New messages appear here as they arrive.</EmptyState>
+          <EmptyState title="Pick a conversation" icon={MessagesSquare} className="border-0 bg-transparent">
+            Choose someone on the left to read the chat and see why the AI replied the way it did. New
+            messages appear as they arrive.
+          </EmptyState>
         ) : thread.error ? (
           <p role="alert" className="p-6 text-sm text-destructive">
             {thread.error}
@@ -101,7 +114,7 @@ export function InboxView({ selectedId }: { selectedId?: string }) {
           <p className="p-6 text-sm text-muted-foreground">Loading…</p>
         ) : (
           <div className="flex h-full flex-col">
-            <div className="flex items-center justify-between border-b border-border bg-background px-2 py-1">
+            <div className="flex items-center justify-between border-b border-border bg-background px-2 py-1.5 md:hidden xl:flex">
               <Button asChild variant="ghost" size="sm" className="md:hidden">
                 <Link href="/inbox">
                   <ArrowLeft className="size-4" aria-hidden /> All conversations
@@ -119,7 +132,7 @@ export function InboxView({ selectedId }: { selectedId?: string }) {
                 ) : (
                   <PanelRightOpen className="size-4" aria-hidden />
                 )}
-                {showReasoning ? "Hide reasoning" : "Show reasoning"}
+                {showReasoning ? "Hide AI reasoning" : "Show AI reasoning"}
               </Button>
             </div>
             <div className="min-h-0 flex-1 bg-background">
@@ -136,7 +149,7 @@ export function InboxView({ selectedId }: { selectedId?: string }) {
       {selectedId && showReasoning && (
         <aside
           aria-label="AI reasoning"
-          className="hidden w-96 shrink-0 border-l border-border bg-muted/30 xl:block"
+          className="hidden w-[360px] shrink-0 2xl:w-[400px] border-l border-border bg-background xl:block"
         >
           <ReasoningPanel runs={runs.data?.items} loading={runs.loading} />
         </aside>

@@ -158,7 +158,7 @@ export function ChannelsCard({ settings }: { settings: Settings }) {
                         {copied === url ? "Copied" : ""}
                       </span>
                     </Button>
-                    {copied === url && <span className="text-xs text-emerald-700">Copied</span>}
+                    {copied === url && <span className="text-xs text-success-soft-foreground">Copied</span>}
                   </span>
                 </li>
               );

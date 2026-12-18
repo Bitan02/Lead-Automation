@@ -38,12 +38,12 @@ export default function SignInPage() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Sign in</CardTitle>
+    <Card className="border-0 bg-transparent sm:border sm:bg-background">
+      <CardHeader className="px-0 sm:px-6">
+        <CardTitle className="text-2xl font-bold">Sign in</CardTitle>
         <CardDescription>Welcome back. Your leads are waiting.</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="px-0 sm:px-6">
         <form onSubmit={onSubmit} className="flex flex-col gap-4">
           <FormError message={error} />
           {notice && <p className="rounded-md bg-muted px-3 py-2 text-sm">{notice}</p>}
@@ -71,6 +71,9 @@ export default function SignInPage() {
           <Button type="submit" disabled={pending || !password}>
             {pending ? "Signing in…" : "Sign in"}
           </Button>
+          <div className="flex items-center gap-3 text-xs text-subtle-foreground" aria-hidden>
+            <span className="h-px flex-1 bg-border" /> or <span className="h-px flex-1 bg-border" />
+          </div>
           <Button type="button" variant="outline" onClick={sendMagicLink}>
             Email me a sign-in link
           </Button>
@@ -85,7 +88,7 @@ export default function SignInPage() {
           )}
           <p className="text-center text-sm text-muted-foreground">
             New here?{" "}
-            <Link href="/sign-up" className="text-primary hover:underline">
+            <Link href="/sign-up" className="font-semibold text-primary hover:underline">
               Create an account
             </Link>
           </p>

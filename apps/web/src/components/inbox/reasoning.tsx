@@ -1,8 +1,27 @@
 "use client";
-import { AlertTriangle, ChevronRight, ExternalLink, Wrench } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  BookOpen,
+  CalendarCheck,
+  CalendarClock,
+  CalendarSearch,
+  CalendarX,
+  ChevronRight,
+  ExternalLink,
+  Hand,
+  Sparkles,
+  ThumbsDown,
+  ThumbsUp,
+  UserPen,
+  Wrench,
+  type LucideIcon,
+} from "lucide-react";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
-import { STAGE_LABEL, time, usd } from "@/lib/format";
+import { Skeleton } from "@/components/page";
+import { fieldLabel, fieldValue, STAGE_LABEL, time, usd } from "@/lib/format";
 import type { AgentRun } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 const OUTCOME: Record<string, { label: string; tone: BadgeTone }> = {
   replied: { label: "Replied", tone: "green" },
@@ -21,6 +40,19 @@ const TRIGGER: Record<string, string> = {
   sandbox: "Test chat",
 };
 
+/** What each tool means, in words a business owner would use. */
+const TOOL: Record<string, { label: string; icon: LucideIcon }> = {
+  update_lead_fields: { label: "Saved the lead's answers", icon: UserPen },
+  get_business_info: { label: "Looked up your business info", icon: BookOpen },
+  mark_qualified: { label: "Marked the lead as qualified", icon: ThumbsUp },
+  mark_disqualified: { label: "Marked the lead as not a fit", icon: ThumbsDown },
+  request_human_handoff: { label: "Asked a person to take over", icon: Hand },
+  get_available_slots: { label: "Checked the calendar", icon: CalendarSearch },
+  book_appointment: { label: "Booked the call", icon: CalendarCheck },
+  reschedule_appointment: { label: "Moved the call", icon: CalendarClock },
+  cancel_appointment: { label: "Cancelled the call", icon: CalendarX },
+};
+
 /** Optional link to a trace viewer, e.g. http://localhost:16686/trace/{traceId} (Jaeger). */
 const TRACE_URL = process.env.NEXT_PUBLIC_TRACE_URL;
 
@@ -28,15 +60,24 @@ const TRACE_URL = process.env.NEXT_PUBLIC_TRACE_URL;
 export function ReasoningPanel({ runs, loading }: { runs: AgentRun[] | undefined; loading: boolean }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="border-b border-border px-4 py-3">
-        <h2 className="font-semibold">AI reasoning</h2>
-        <p className="text-xs text-muted-foreground">
-          Each AI turn: what triggered it, the tools it used and what it decided.
+      <div className="border-b border-border px-5 py-4">
+        <h2 className="flex items-center gap-2 font-semibold">
+          <Sparkles className="size-4 text-primary" aria-hidden />
+          AI reasoning
+        </h2>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          Why the AI said what it said: what prompted each reply, the steps it took and what it decided.
         </p>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-3" aria-busy={loading}>
+      <div className="min-h-0 flex-1 overflow-y-auto bg-canvas p-4" aria-busy={loading}>
+        {loading && !runs && (
+          <div className="flex flex-col gap-3">
+            <Skeleton className="h-40 rounded-xl" />
+            <Skeleton className="h-40 rounded-xl" />
+          </div>
+        )}
         {runs?.length === 0 && (
-          <p className="p-3 text-sm text-muted-foreground">
+          <p className="rounded-xl border border-dashed border-border-strong bg-background p-6 text-center text-sm text-muted-foreground">
             The AI hasn&apos;t run on this conversation yet.
           </p>
         )}
@@ -58,96 +99,128 @@ function RunCard({ r }: { r: AgentRun }) {
   const reason =
     typeof out.reason === "string" ? out.reason : typeof out.reasoning === "string" ? out.reasoning : null;
   const flagged = r.guardrailResults.filter((g) => g.result && g.result !== "pass" && g.result !== "ok");
+  const moved = r.stateAfter && r.stateAfter !== r.stateBefore;
+  const confidence = r.confidence !== null ? Math.round(r.confidence * 100) : null;
   return (
-    <li className="rounded-lg border border-border bg-background p-3 text-sm">
+    <li className="animate-fade-in rounded-xl border border-border bg-background p-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Badge tone={o.tone}>{o.label}</Badge>
-          <span className="text-xs text-muted-foreground">{TRIGGER[r.trigger] ?? r.trigger}</span>
+          <span className="text-xs text-muted-foreground">after: {TRIGGER[r.trigger] ?? r.trigger}</span>
         </div>
-        <time dateTime={r.createdAt} className="text-xs text-muted-foreground">
+        <time dateTime={r.createdAt} className="text-xs text-subtle-foreground">
           {time(r.createdAt)}
         </time>
       </div>
 
-      <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-        <dt className="text-muted-foreground">Stage</dt>
-        <dd>
-          {STAGE_LABEL[r.stateBefore]}
-          {r.stateAfter && r.stateAfter !== r.stateBefore ? ` → ${STAGE_LABEL[r.stateAfter]}` : ""}
-        </dd>
-        {r.confidence !== null && (
+      <div className="mt-3 flex items-center gap-2 text-xs">
+        <span className="rounded-md bg-muted px-2 py-1 font-medium">{STAGE_LABEL[r.stateBefore]}</span>
+        {moved && (
           <>
-            <dt className="text-muted-foreground">Confidence</dt>
-            <dd>{Math.round(r.confidence * 100)}%</dd>
+            <ArrowRight className="size-3.5 text-subtle-foreground" aria-label="moved to" />
+            <span className="rounded-md bg-primary-soft px-2 py-1 font-semibold text-primary-soft-foreground">
+              {STAGE_LABEL[r.stateAfter!]}
+            </span>
           </>
         )}
-        <dt className="text-muted-foreground">Model</dt>
-        <dd className="truncate" title={`${r.provider} · ${r.model} · prompt ${r.promptVersion}`}>
-          {r.model}
-        </dd>
-        <dt className="text-muted-foreground">Time · cost</dt>
-        <dd>
-          {r.latencyMs !== null ? `${(r.latencyMs / 1000).toFixed(1)} s` : "–"} ·{" "}
-          {usd(r.costMicros / 1_000_000)}
-        </dd>
-      </dl>
+      </div>
 
-      {reason && <p className="mt-2 rounded-md bg-muted px-2 py-1.5 text-xs">{reason}</p>}
+      {reason && <p className="mt-3 rounded-lg bg-muted px-3 py-2 text-xs leading-relaxed">{reason}</p>}
 
-      {Object.keys(extracted).length > 0 && (
-        <div className="mt-2">
-          <p className="text-xs font-medium">Learned about the lead</p>
-          <ul className="mt-1 flex flex-wrap gap-1">
-            {Object.entries(extracted).map(([k, v]) => (
-              <li key={k}>
-                <Badge tone="indigo">
-                  {k}: {String(v)}
-                </Badge>
-              </li>
-            ))}
-          </ul>
+      {r.tools.length > 0 && (
+        <div className="mt-3">
+          <p className="mb-1.5 text-xs font-semibold text-muted-foreground">What it did</p>
+          <ol className="flex flex-col gap-1">
+            {r.tools.map((t, i) => {
+              const meta = TOOL[t.name] ?? { label: t.name, icon: Wrench };
+              const Icon = meta.icon;
+              return (
+                <li key={i}>
+                  <details className="group rounded-lg border border-border">
+                    <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 text-xs transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                      <span className="flex size-5 shrink-0 items-center justify-center rounded bg-primary-soft text-primary">
+                        <Icon className="size-3" aria-hidden />
+                      </span>
+                      <span className="font-medium">{meta.label}</span>
+                      {t.status !== "ok" && <Badge tone="red">{t.status}</Badge>}
+                      <span className="ml-auto flex items-center gap-1 text-subtle-foreground">
+                        {t.latencyMs !== null && `${t.latencyMs} ms`}
+                        <ChevronRight
+                          className="size-3.5 transition-transform group-open:rotate-90 motion-reduce:transition-none"
+                          aria-hidden
+                        />
+                      </span>
+                    </summary>
+                    <div className="grid gap-2 border-t border-border p-2.5">
+                      <p className="font-mono text-[11px] text-subtle-foreground">{t.name}</p>
+                      <Json label="Input" value={t.input} />
+                      <Json label="Result" value={t.output} />
+                    </div>
+                  </details>
+                </li>
+              );
+            })}
+          </ol>
         </div>
       )}
 
-      {r.tools.length > 0 && (
-        <div className="mt-2 flex flex-col gap-1">
-          <p className="text-xs font-medium">Tools</p>
-          {r.tools.map((t, i) => (
-            <details key={i} className="group rounded-md border border-border">
-              <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2 py-1.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50">
-                <ChevronRight
-                  className="size-3 transition-transform group-open:rotate-90 motion-reduce:transition-none"
-                  aria-hidden
-                />
-                <Wrench className="size-3 text-muted-foreground" aria-hidden />
-                <span className="font-mono">{t.name}</span>
-                {t.status !== "ok" && <Badge tone="red">{t.status}</Badge>}
-                {t.latencyMs !== null && (
-                  <span className="ml-auto text-muted-foreground">{t.latencyMs} ms</span>
-                )}
-              </summary>
-              <div className="grid gap-1 border-t border-border p-2">
-                <Json label="Input" value={t.input} />
-                <Json label="Result" value={t.output} />
+      {Object.keys(extracted).length > 0 && (
+        <div className="mt-3">
+          <p className="mb-1.5 text-xs font-semibold text-muted-foreground">Learned about the lead</p>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg bg-muted/60 px-3 py-2 text-xs">
+            {Object.entries(extracted).map(([k, v]) => (
+              <div key={k} className="contents">
+                <dt className="text-muted-foreground">{fieldLabel(k)}</dt>
+                <dd className="font-medium">{fieldValue(k, v)}</dd>
               </div>
-            </details>
-          ))}
+            ))}
+          </dl>
         </div>
       )}
 
       {flagged.length > 0 && (
-        <p className="mt-2 flex items-start gap-1.5 text-xs text-amber-800">
-          <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden />
-          Guardrails: {flagged.map((g) => String(g.check ?? g.name ?? "check")).join(", ")}
+        <p className="mt-3 flex items-start gap-1.5 rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning-soft-foreground">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          Safety checks flagged: {flagged.map((g) => String(g.check ?? g.name ?? "check")).join(", ")}
         </p>
       )}
-      {r.error && <p className="mt-2 text-xs text-destructive">{r.error}</p>}
+      {r.error && <p className="mt-3 text-xs font-medium text-destructive">{r.error}</p>}
       {sent && (
-        <p className="mt-2 border-l-2 border-primary/40 pl-2 text-xs text-muted-foreground">
-          Sent: <span className="text-foreground">{sent}</span>
-        </p>
+        <div className="mt-3 border-l-2 border-primary pl-3">
+          <p className="text-xs font-semibold text-muted-foreground">Sent to the lead</p>
+          <p className="mt-0.5 text-xs leading-relaxed">{sent}</p>
+        </div>
       )}
+
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border pt-3 text-xs text-muted-foreground">
+        {confidence !== null && (
+          <span className="flex items-center gap-2" title="How sure the AI was about this reply">
+            Confidence
+            <span
+              className="h-1.5 w-14 overflow-hidden rounded-full bg-muted"
+              role="meter"
+              aria-label="Confidence"
+              aria-valuenow={confidence}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <span
+                className={cn(
+                  "block h-full rounded-full",
+                  confidence >= 80 ? "bg-success" : confidence >= 50 ? "bg-warning" : "bg-destructive",
+                )}
+                style={{ width: `${confidence}%` }}
+              />
+            </span>
+            <span className="font-semibold text-foreground">{confidence}%</span>
+          </span>
+        )}
+        <span>{r.latencyMs !== null ? `${(r.latencyMs / 1000).toFixed(1)} s` : "–"}</span>
+        <span>{usd(r.costMicros / 1_000_000)}</span>
+        <span className="truncate" title={`${r.provider} · ${r.model} · prompt ${r.promptVersion}`}>
+          {r.model}
+        </span>
+      </div>
       {TRACE_URL && r.traceId && (
         <a
           href={TRACE_URL.replace("{traceId}", r.traceId)}
@@ -165,8 +238,8 @@ function RunCard({ r }: { r: AgentRun }) {
 function Json({ label, value }: { label: string; value: unknown }) {
   return (
     <div>
-      <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-      <pre className="max-h-48 overflow-auto rounded bg-muted p-2 text-[11px] leading-snug">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-subtle-foreground">{label}</p>
+      <pre className="max-h-48 overflow-auto rounded-md bg-muted p-2 font-mono text-[11px] leading-snug">
         {JSON.stringify(value, null, 2)}
       </pre>
     </div>

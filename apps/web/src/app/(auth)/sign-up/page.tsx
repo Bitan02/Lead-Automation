@@ -49,12 +49,12 @@ export default function SignUpPage() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Create your account</CardTitle>
+    <Card className="border-0 bg-transparent sm:border sm:bg-background">
+      <CardHeader className="px-0 sm:px-6">
+        <CardTitle className="text-2xl font-bold">Create your account</CardTitle>
         <CardDescription>Reply to every new lead in under a minute.</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="px-0 sm:px-6">
         <form onSubmit={onSubmit} className="flex flex-col gap-4">
           <FormError message={error} />
           <div className="flex flex-col gap-2">
@@ -100,7 +100,7 @@ export default function SignUpPage() {
           </Button>
           <p className="text-center text-sm text-muted-foreground">
             Already have an account?{" "}
-            <Link href="/sign-in" className="text-primary hover:underline">
+            <Link href="/sign-in" className="font-semibold text-primary hover:underline">
               Sign in
             </Link>
           </p>

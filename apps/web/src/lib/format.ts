@@ -49,10 +49,29 @@ export const STAGE_LABEL: Record<Stage, string> = {
   OPTED_OUT: "Opted out",
 };
 
-export const usd = (n: number) =>
-  n.toLocaleString(undefined, {
+/** "$0.00" for nothing, 4 decimals only for real sub-cent amounts, else cents. */
+export function usd(n: number): string {
+  const small = n > 0 && n < 0.01;
+  return n.toLocaleString("en-US", {
     style: "currency",
     currency: "USD",
-    minimumFractionDigits: n < 1 ? 4 : 2,
-    maximumFractionDigits: n < 1 ? 4 : 2,
+    minimumFractionDigits: small ? 4 : 2,
+    maximumFractionDigits: small ? 4 : 2,
   });
+}
+
+export const CHANNEL_LABEL = { sms: "SMS", whatsapp: "WhatsApp", email: "Email" } as const;
+
+/** "budget_usd" -> "Budget", "move_timeline" -> "Move timeline". */
+export function fieldLabel(key: string): string {
+  const k = key.replace(/_(usd|at|id)$/, "").replace(/_/g, " ");
+  return k.charAt(0).toUpperCase() + k.slice(1);
+}
+
+/** A lead field's value for people: money as dollars, booleans as Yes/No. */
+export function fieldValue(key: string, v: unknown): string {
+  if (typeof v === "number" && key.endsWith("_usd"))
+    return v.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  return String(v);
+}

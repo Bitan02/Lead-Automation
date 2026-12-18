@@ -77,39 +77,67 @@ export default function OnboardingPage() {
         {error}
       </p>
     );
-  if (!me || !settings) return <p className="text-center text-sm text-muted-foreground">Loading…</p>;
+  if (!me || !settings)
+    return (
+      <p className="text-center text-sm text-muted-foreground" aria-busy>
+        Loading your setup…
+      </p>
+    );
   const current = STEPS[step]!;
 
   return (
     <MeContext.Provider value={{ me, reloadMe: load }}>
       <div className="mx-auto flex max-w-4xl flex-col gap-6">
         <header className="flex flex-col gap-1">
-          <p className="text-sm text-muted-foreground">Setting up {me.organization.name}</p>
-          <h1 className="text-2xl font-semibold tracking-tight">Let&apos;s get your AI assistant ready</h1>
+          <p className="text-sm font-medium text-primary">Setting up {me.organization.name}</p>
+          <h1 className="text-3xl font-bold tracking-tight text-balance">
+            Let&apos;s get your AI assistant ready
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Five short steps. Each one saves as you go, so you can stop and come back.
+          </p>
         </header>
 
         <nav aria-label="Setup progress">
-          <ol className="grid grid-cols-5 gap-2">
+          <ol className="flex items-start">
             {STEPS.map((s, i) => (
-              <li key={s.id}>
+              <li key={s.id} className="flex flex-1 items-start last:flex-none">
                 <button
                   type="button"
                   disabled={i > step}
                   onClick={() => setStep(i)}
                   aria-current={i === step ? "step" : undefined}
-                  className="flex w-full cursor-pointer flex-col gap-1.5 text-left disabled:cursor-default"
+                  aria-label={`${s.title}${i < step ? " (done)" : ""}`}
+                  className="group flex cursor-pointer flex-col items-center gap-2 rounded-lg text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-default sm:w-24"
                 >
-                  <span className={cn("h-1.5 rounded-full", i <= step ? "bg-primary" : "bg-border")} />
                   <span
                     className={cn(
-                      "hidden items-center gap-1 text-xs sm:flex",
-                      i === step ? "font-medium text-foreground" : "text-muted-foreground",
+                      "flex size-9 items-center justify-center rounded-full border-2 text-sm font-bold transition-colors",
+                      i < step && "border-primary bg-primary text-primary-foreground",
+                      i === step && "border-primary bg-background text-primary ring-4 ring-primary/15",
+                      i > step && "border-border-strong bg-background text-subtle-foreground",
                     )}
                   >
-                    {i < step && <Check className="size-3" aria-hidden />}
+                    {i < step ? <Check className="size-4" aria-hidden /> : i + 1}
+                  </span>
+                  <span
+                    className={cn(
+                      "hidden text-xs leading-tight sm:block",
+                      i === step ? "font-semibold text-foreground" : "text-muted-foreground",
+                    )}
+                  >
                     {s.title}
                   </span>
                 </button>
+                {i < STEPS.length - 1 && (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "mx-1 mt-[18px] h-0.5 flex-1 rounded-full sm:-mx-6",
+                      i < step ? "bg-primary" : "bg-border-strong",
+                    )}
+                  />
+                )}
               </li>
             ))}
           </ol>
@@ -117,15 +145,15 @@ export default function OnboardingPage() {
 
         <section
           aria-labelledby="step-title"
-          className="rounded-lg border border-border bg-background p-5 sm:p-6"
+          className="rounded-xl border border-border bg-background p-5 sm:p-8"
         >
-          <p className="text-xs font-medium text-muted-foreground">
+          <p className="text-xs font-semibold uppercase tracking-wider text-primary">
             Step {step + 1} of {STEPS.length}
           </p>
-          <h2 id="step-title" className="text-xl font-semibold">
+          <h2 id="step-title" className="mt-1 text-xl font-bold tracking-tight">
             {current.title}
           </h2>
-          <p className="mb-5 text-sm text-muted-foreground">{current.blurb}</p>
+          <p className="mb-6 mt-1 text-sm text-muted-foreground">{current.blurb}</p>
 
           {current.id === "business" && (
             <BusinessForm

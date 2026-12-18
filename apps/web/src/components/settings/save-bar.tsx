@@ -25,7 +25,7 @@ export function SaveBar({
           {saving ? "Saving…" : label}
         </Button>
         {saved && !saving && (
-          <span className="flex items-center gap-1 text-sm text-emerald-700" role="status">
+          <span className="flex items-center gap-1 text-sm text-success-soft-foreground" role="status">
             <Check className="size-4" aria-hidden /> Saved
           </span>
         )}
