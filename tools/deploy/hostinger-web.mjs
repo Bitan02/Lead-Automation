@@ -63,10 +63,15 @@ if (after === before) throw new Error("auth-client.ts no longer imports @repo/au
 writeFileSync(authClient, after);
 
 const configPath = join(out, "next.config.ts");
-writeFileSync(
-  configPath,
-  readFileSync(configPath, "utf8").replace(/\n\s*transpilePackages: \[[^\]]*\],/, ""),
-);
+// Hostinger's build sandbox blocks loopback TCP, which Turbopack's PostCSS child processes need.
+const config = readFileSync(configPath, "utf8")
+  .replace(/\n\s*transpilePackages: \[[^\]]*\],/, "")
+  .replace(
+    "const nextConfig: NextConfig = {",
+    'const nextConfig: NextConfig = {\n  experimental: { turbopackPluginRuntimeStrategy: "workerThreads" },',
+  );
+if (!config.includes("turbopackPluginRuntimeStrategy")) throw new Error("next.config.ts changed shape");
+writeFileSync(configPath, config);
 
 // 3. tsconfig without the repo-root base.
 const base = readJson(join(root, "tsconfig.base.json"));

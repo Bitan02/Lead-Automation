@@ -326,7 +326,9 @@ Postgres 18 as a Northflank addon. Recheck the free-tier terms first; they chang
 
 Hostinger's Node.js web apps build one folder with npm, so pack the web app first. The script
 copies `apps/web`, folds in the one file it uses from `packages/auth`, pins dependency versions
-with a lockfile, and writes the API address into `.env.production` (read at build time).
+with a lockfile, writes the API address into `.env.production` (read at build time), and runs
+PostCSS in worker threads (Hostinger's build sandbox blocks the loopback connections Turbopack's
+child processes use).
 
 1. Pack it, with the server's public URL:
 
